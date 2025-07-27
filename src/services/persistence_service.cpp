@@ -14,7 +14,9 @@
 #include <QDateTime>
 #include <QDebug>
 PersistenceService::PersistenceService(const QString& dataDirectory)
-    : m_dataDirectory(dataDirectory) {
+    : m_dataDirectory(dataDirectory.isEmpty()
+                          ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/data"
+                          : dataDirectory) {
     m_resourcesFile = m_dataDirectory + "/resources.json";
     m_usersFile = m_dataDirectory + "/users.json";
     m_loansFile = m_dataDirectory + "/loans.json";
@@ -44,6 +46,10 @@ bool PersistenceService::saveLibraryData(const LibraryManager& libraryManager) {
                 resourcesCopy.push_back(std::make_unique<Book>(*book));
             } else if (const Article* article = dynamic_cast<const Article*>(resource)) {
                 resourcesCopy.push_back(std::make_unique<Article>(*article));
+            } else if (const Thesis* thesis = dynamic_cast<const Thesis*>(resource)) {
+                resourcesCopy.push_back(std::make_unique<Thesis>(*thesis));
+            } else if (const DigitalContent* digitalContent = dynamic_cast<const DigitalContent*>(resource)) {
+                resourcesCopy.push_back(std::make_unique<DigitalContent>(*digitalContent));
             }
         }
         success &= saveResources(resourcesCopy);
@@ -345,7 +351,7 @@ bool PersistenceService::backupData(const QString& backupSuffix) {
     QString suffix = backupSuffix.isEmpty() ? 
                     QDateTime::currentDateTime().toString("yyyyMMdd_hhmmss") : 
                     backupSuffix;
-    QStringList filesToBackup = {m_resourcesFile, m_usersFile, m_loansFile, m_configFile};
+    QStringList filesToBackup = {m_resourcesFile, m_usersFile, m_loansFile, m_reservationsFile, m_configFile};
     for (const QString& file : filesToBackup) {
         if (QFile::exists(file)) {
             QString backupFile = file + ".backup_" + suffix;
@@ -358,7 +364,7 @@ bool PersistenceService::backupData(const QString& backupSuffix) {
     return true;
 }
 bool PersistenceService::restoreFromBackup(const QString& backupSuffix) {
-    QStringList filesToRestore = {m_resourcesFile, m_usersFile, m_loansFile, m_configFile};
+    QStringList filesToRestore = {m_resourcesFile, m_usersFile, m_loansFile, m_reservationsFile, m_configFile};
     for (const QString& file : filesToRestore) {
         QString backupFile = file + ".backup_" + backupSuffix;
         if (QFile::exists(backupFile)) {
@@ -586,21 +592,49 @@ QJsonObject PersistenceService::createResourceJson(const Resource& resource) {
 }
 std::unique_ptr<Resource> PersistenceService::createResourceFromJson(const QJsonObject& json) {
     QString type = json["type"].toString();
-      if (type == "Book") {
-        auto book = std::make_unique<Book>("", "", "", 2000, "", "");
+    const QString id = json["id"].toString();
+    const QString title = json["title"].toString();
+    const QString author = json["author"].toString();
+    const int publicationYear = json["publicationYear"].toInt(2000);
+
+    if (type == "Book") {
+        auto book = std::make_unique<Book>(
+            id,
+            title,
+            author,
+            publicationYear,
+            json["isbn"].toString(),
+            json["publisher"].toString(),
+            json["pageCount"].toInt(),
+            json["language"].toString("English"),
+            json["genre"].toString(),
+            json["isHardcover"].toBool()
+        );
         book->fromJson(json);
-        return std::move(book);
+        return book;
     } else if (type == "Article") {
-        auto article = std::make_unique<Article>("", "", "", 2000, "");
+        auto article = std::make_unique<Article>(
+            id,
+            title,
+            author,
+            publicationYear,
+            json["journal"].toString(),
+            json["volume"].toInt(),
+            json["issue"].toInt(),
+            json["pageRange"].toString(),
+            json["doi"].toString(),
+            json["researchField"].toString()
+        );
         article->fromJson(json);
-        return std::move(article);    } else if (type == "Thesis") {
-        auto thesis = std::make_unique<Thesis>("", "", "", 2000);
+        return article;
+    } else if (type == "Thesis") {
+        auto thesis = std::make_unique<Thesis>(id, title, author, publicationYear);
         thesis->fromJson(json);
-        return std::move(thesis);
+        return thesis;
     } else if (type == "Digital Content") {
-        auto digitalContent = std::make_unique<DigitalContent>("", "", "", 2000);
+        auto digitalContent = std::make_unique<DigitalContent>(id, title, author, publicationYear);
         digitalContent->fromJson(json);
-        return std::move(digitalContent);
+        return digitalContent;
     }
     return nullptr;
 }
@@ -608,31 +642,28 @@ QJsonObject PersistenceService::createUserJson(const User& user) {
     return user.toJson();
 }
 std::unique_ptr<User> PersistenceService::createUserFromJson(const QJsonObject& json) {
-    QString userId = json["userId"].toString();
-    QString firstName = json["firstName"].toString();
-    QString lastName = json["lastName"].toString();
-    QString email = json["email"].toString();
-    auto user = std::make_unique<User>(userId, firstName, lastName, email);
-    user->setPhoneNumber(json["phoneNumber"].toString());
-    user->setAddress(json["address"].toString());
-    user->setUserType(User::stringToUserType(json["userType"].toString()));
-    user->setStatus(User::stringToStatus(json["status"].toString()));
-    user->setMaxBorrowLimit(json["maxBorrowLimit"].toInt());
-    user->setNotes(json["notes"].toString());
-    user->setYear(json["year"].toInt(-1));
-    QJsonArray currentLoansArray = json["currentLoans"].toArray();
-    for (const QJsonValue& value : currentLoansArray) {
-        auto loan = std::make_unique<Loan>("", "", "", "", QDateTime(), QDateTime());
-        loan->fromJson(value.toObject());
-        user->addCurrentLoan(std::move(loan));
-    }
+    auto user = std::make_unique<User>(
+        json["userId"].toString(),
+        json["firstName"].toString(),
+        json["lastName"].toString(),
+        json["email"].toString()
+    );
+    user->fromJson(json);
     return user;
 }
 QJsonObject PersistenceService::createLoanJson(const Loan& loan) {
     return loan.toJson();
 }
 std::unique_ptr<Loan> PersistenceService::createLoanFromJson(const QJsonObject& json) {
-    auto loan = std::make_unique<Loan>("", "", "", "", QDateTime(), QDateTime());
+    auto loan = std::make_unique<Loan>(
+        json["loanId"].toString(),
+        json["userId"].toString(),
+        json["resourceId"].toString(),
+        json["resourceTitle"].toString(),
+        QDateTime::fromString(json["borrowDate"].toString(), Qt::ISODate),
+        QDateTime::fromString(json["dueDate"].toString(), Qt::ISODate),
+        json["maxRenewals"].toInt(3)
+    );
     loan->fromJson(json);
     return loan;
 }
@@ -640,7 +671,12 @@ QJsonObject PersistenceService::createReservationJson(const Reservation& reserva
     return reservation.toJson();
 }
 std::unique_ptr<Reservation> PersistenceService::createReservationFromJson(const QJsonObject& json) {
-    auto reservation = std::make_unique<Reservation>("", "", "", 7);
+    auto reservation = std::make_unique<Reservation>(
+        json["userId"].toString(),
+        json["resourceId"].toString(),
+        json["resourceTitle"].toString(),
+        7
+    );
     reservation->fromJson(json);
     return reservation;
 }

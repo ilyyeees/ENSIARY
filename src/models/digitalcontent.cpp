@@ -126,11 +126,13 @@ QJsonObject DigitalContent::toJson() const {
     return json;
 }
 void DigitalContent::fromJson(const QJsonObject& json) {
+    m_id = json["id"].toString(m_id);
     setTitle(json["title"].toString());
     setAuthor(json["author"].toString());
     setPublicationYear(json["publicationYear"].toInt(2024));
     setCategory(stringToCategory(json["category"].toString()));
     setStatus(stringToStatus(json["status"].toString()));
+    m_dateAdded = QDateTime::fromString(json["dateAdded"].toString(), Qt::ISODate);
     setDescription(json["description"].toString());
     m_contentType = stringToContentType(json["contentType"].toString());
     m_accessType = stringToAccessType(json["accessType"].toString());

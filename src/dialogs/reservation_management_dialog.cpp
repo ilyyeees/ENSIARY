@@ -12,18 +12,18 @@ ReservationManagementDialog::ReservationManagementDialog(LibraryManager* library
     , m_libraryManager(libraryManager)
     , m_tabWidget(nullptr)
     , m_createTab(nullptr)
-    , m_activeTab(nullptr)
-    , m_historyTab(nullptr)
     , m_userComboBox(nullptr)
     , m_resourceComboBox(nullptr)
     , m_expiryDateEdit(nullptr)
     , m_createButton(nullptr)
     , m_statusLabel(nullptr)
+    , m_activeTab(nullptr)
     , m_activeReservationsTable(nullptr)
     , m_cancelButton(nullptr)
     , m_viewDetailsButton(nullptr)
     , m_refreshButton(nullptr)
     , m_activeCountLabel(nullptr)
+    , m_historyTab(nullptr)
     , m_historyTable(nullptr)
     , m_refreshHistoryButton(nullptr)
     , m_historyCountLabel(nullptr)
@@ -182,13 +182,14 @@ void ReservationManagementDialog::populateResourceComboBox()
     m_resourceComboBox->addItem("Select a resource...", "");
     auto resources = m_libraryManager->getAllResources();
     for (const Resource* resource : resources) {
+        if (resource->isAvailable()) {
+            continue;
+        }
+
         QString displayText = QString("%1 - %2 (%3)")
                                 .arg(resource->getTitle())
                                 .arg(resource->getAuthor())
                                 .arg(resource->getId());
-        if (!resource->isAvailable()) {
-            displayText += " [UNAVAILABLE]";
-        }
         m_resourceComboBox->addItem(displayText, resource->getId());
     }
 }
@@ -196,7 +197,7 @@ void ReservationManagementDialog::populateActiveReservations()
 {
     auto reservations = m_libraryManager->getActiveReservations();
     m_activeReservationsTable->setRowCount(reservations.size());
-    for (int i = 0; i < reservations.size(); ++i) {
+    for (size_t i = 0; i < reservations.size(); ++i) {
         const Reservation* reservation = reservations[i];
         User* user = m_libraryManager->findUserById(reservation->getUserId());
         Resource* resource = m_libraryManager->findResourceById(reservation->getResourceId());
@@ -222,7 +223,7 @@ void ReservationManagementDialog::populateReservationHistory()
 {
     auto history = m_libraryManager->getReservationHistory();
     m_historyTable->setRowCount(history.size());
-    for (int i = 0; i < history.size(); ++i) {
+    for (size_t i = 0; i < history.size(); ++i) {
         const Reservation* reservation = history[i];
         User* user = m_libraryManager->findUserById(reservation->getUserId());
         Resource* resource = m_libraryManager->findResourceById(reservation->getResourceId());
@@ -258,17 +259,22 @@ void ReservationManagementDialog::onCreateReservation()
         QMessageBox::warning(this, "Invalid Date", "Expiry date must be in the future.");
         return;
     }
-    QString reservationId = m_libraryManager->reserveResource(userId, resourceId);
-    if (!reservationId.isEmpty()) {
-        m_statusLabel->setText("Reservation created successfully!");
-        m_statusLabel->setStyleSheet("QLabel { color: green; font-weight: bold; }");
-        populateActiveReservations();
-        m_tabWidget->setCurrentIndex(1);
-        m_userComboBox->setCurrentIndex(0);
-        m_resourceComboBox->setCurrentIndex(0);
-        m_expiryDateEdit->setDate(QDate::currentDate().addDays(7));
-    } else {
-        m_statusLabel->setText("Failed to create reservation. Resource may not be available or user may have existing reservation.");
+    try {
+        const QString reservationId = m_libraryManager->reserveResource(userId, resourceId, expirationDays);
+        if (!reservationId.isEmpty()) {
+            m_statusLabel->setText("Reservation created successfully.");
+            m_statusLabel->setStyleSheet("QLabel { color: green; font-weight: bold; }");
+            onRefreshData();
+            m_tabWidget->setCurrentIndex(1);
+            m_userComboBox->setCurrentIndex(0);
+            m_resourceComboBox->setCurrentIndex(0);
+            m_expiryDateEdit->setDate(QDate::currentDate().addDays(7));
+        } else {
+            m_statusLabel->setText("Failed to create reservation.");
+            m_statusLabel->setStyleSheet("QLabel { color: red; font-weight: bold; }");
+        }
+    } catch (const std::exception& e) {
+        m_statusLabel->setText(QString("Reservation failed: %1").arg(e.what()));
         m_statusLabel->setStyleSheet("QLabel { color: red; font-weight: bold; }");
     }
 }

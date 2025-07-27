@@ -308,7 +308,7 @@ std::vector<Loan*> LibraryManager::getResourceLoans(const QString& resourceId) {
     }
     return resourceLoans;
 }
-QString LibraryManager::reserveResource(const QString& userId, const QString& resourceId) {
+QString LibraryManager::reserveResource(const QString& userId, const QString& resourceId, int expirationDays) {
     User* user = findUserById(userId);
     if (!user) {
         throw LibraryManagerException("User not found: " + userId);
@@ -329,7 +329,7 @@ QString LibraryManager::reserveResource(const QString& userId, const QString& re
     if (resource->isAvailable()) {
         throw LibraryManagerException("Resource is available for immediate borrowing - no reservation needed");
     }
-    auto reservation = std::make_unique<Reservation>(userId, resourceId, resource->getTitle());
+    auto reservation = std::make_unique<Reservation>(userId, resourceId, resource->getTitle(), expirationDays);
     QString reservationId = reservation->getReservationId();
     m_activeReservations.push_back(std::move(reservation));
     emit resourceReserved(reservationId, userId, resourceId);

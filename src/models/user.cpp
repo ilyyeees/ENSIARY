@@ -208,15 +208,33 @@ void User::fromJson(const QJsonObject& json) {
     m_currentLoans.clear();
     QJsonArray currentLoansArray = json["currentLoans"].toArray();
     for (const QJsonValue& value : currentLoansArray) {
-        auto loan = std::make_unique<Loan>("", "", "", "", QDateTime(), QDateTime());
-        loan->fromJson(value.toObject());
+        const QJsonObject loanJson = value.toObject();
+        auto loan = std::make_unique<Loan>(
+            loanJson["loanId"].toString(),
+            loanJson["userId"].toString(),
+            loanJson["resourceId"].toString(),
+            loanJson["resourceTitle"].toString(),
+            QDateTime::fromString(loanJson["borrowDate"].toString(), Qt::ISODate),
+            QDateTime::fromString(loanJson["dueDate"].toString(), Qt::ISODate),
+            loanJson["maxRenewals"].toInt(3)
+        );
+        loan->fromJson(loanJson);
         m_currentLoans.push_back(std::move(loan));
     }
     m_loanHistory.clear();
     QJsonArray loanHistoryArray = json["loanHistory"].toArray();
     for (const QJsonValue& value : loanHistoryArray) {
-        auto loan = std::make_unique<Loan>("", "", "", "", QDateTime(), QDateTime());
-        loan->fromJson(value.toObject());
+        const QJsonObject loanJson = value.toObject();
+        auto loan = std::make_unique<Loan>(
+            loanJson["loanId"].toString(),
+            loanJson["userId"].toString(),
+            loanJson["resourceId"].toString(),
+            loanJson["resourceTitle"].toString(),
+            QDateTime::fromString(loanJson["borrowDate"].toString(), Qt::ISODate),
+            QDateTime::fromString(loanJson["dueDate"].toString(), Qt::ISODate),
+            loanJson["maxRenewals"].toInt(3)
+        );
+        loan->fromJson(loanJson);
         m_loanHistory.push_back(std::move(loan));
     }
 }
@@ -227,7 +245,7 @@ QString User::getFormattedInfo() const {
     info += QString("Status: %1\n").arg(getStatusString());
     info += QString("Current Loans: %1/%2\n").arg(getCurrentLoanCount()).arg(m_maxBorrowLimit);
     if (hasOverdueItems()) {
-        info += "⚠️ Has overdue items\n";
+        info += "Has overdue items\n";
     }
     return info;
 }

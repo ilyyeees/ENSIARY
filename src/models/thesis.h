@@ -3,6 +3,7 @@
 #include "resource.h"
 #include <QString>
 #include <QDateTime>
+#include <string>
 class Thesis : public Resource {
 public:
     enum class DegreeLevel {
@@ -49,10 +50,12 @@ private:
 class ThesisException : public std::exception {
 private:
     QString m_message;
+    std::string m_messageStd;
 public:
-    explicit ThesisException(const QString& message) : m_message(message) {}
+    explicit ThesisException(const QString& message)
+        : m_message(message), m_messageStd(message.toStdString()) {}
     const char* what() const noexcept override {
-        return m_message.toStdString().c_str();
+        return m_messageStd.c_str();
     }
     QString getMessage() const { return m_message; }
 };

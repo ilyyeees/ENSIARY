@@ -3,6 +3,7 @@
 #include <QString>
 #include <QDateTime>
 #include <QJsonObject>
+#include <string>
 class Loan {
 public:
     enum class Status {
@@ -80,10 +81,12 @@ private:
 class LoanException : public std::exception {
 private:
     QString m_message;
+    std::string m_messageStd;
 public:
-    explicit LoanException(const QString& message) : m_message(message) {}
+    explicit LoanException(const QString& message)
+        : m_message(message), m_messageStd(message.toStdString()) {}
     const char* what() const noexcept override {
-        return m_message.toStdString().c_str();
+        return m_messageStd.c_str();
     }
     QString getMessage() const { return m_message; }
 };

@@ -588,13 +588,17 @@ void MainWindow::onResourceSelectionChanged() {
     bool hasSelection = currentRow >= 0;
     m_editResourceBtn->setEnabled(hasSelection);
     m_removeResourceBtn->setEnabled(hasSelection);
-    m_borrowResourceBtn->setEnabled(hasSelection);
-    m_reserveResourceBtn->setEnabled(hasSelection);
     if (hasSelection) {
         QTableWidgetItem* idItem = m_resourceTable->item(currentRow, 0);
         m_selectedResourceId = idItem ? idItem->text() : "";
+        const Resource* resource = m_libraryManager->findResourceById(m_selectedResourceId);
+        const bool isAvailable = resource && resource->isAvailable();
+        m_borrowResourceBtn->setEnabled(isAvailable);
+        m_reserveResourceBtn->setEnabled(resource && !isAvailable);
     } else {
         m_selectedResourceId.clear();
+        m_borrowResourceBtn->setEnabled(false);
+        m_reserveResourceBtn->setEnabled(false);
     }
 }
 void MainWindow::onAddResourceClicked() {
@@ -640,34 +644,37 @@ void MainWindow::onBorrowResourceClicked() {
     }
 }
 void MainWindow::onReserveResourceClicked() {
-    QModelIndexList selectedIndexes = m_resourceTable->selectionModel()->selectedRows();
-    if (selectedIndexes.isEmpty()) {
-        QMessageBox::warning(this, "No Selection", "Please select a resource to reserve.");
+    if (!validateResourceSelection()) {
         return;
     }
-    int row = selectedIndexes.first().row();
-    QString resourceId = m_resourceTable->item(row, 0)->text();
-    QString resourceTitle = m_resourceTable->item(row, 1)->text();
-    QString availabilityText = m_resourceTable->item(row, 3)->text(); 
-    if (availabilityText == "Available") {
+
+    const Resource* resource = m_libraryManager->findResourceById(m_selectedResourceId);
+    if (!resource) {
+        showError("Selected resource was not found.");
+        return;
+    }
+
+    if (resource->isAvailable()) {
         QMessageBox::information(this, "Resource Available", 
                                 QString("'%1' is currently available for borrowing.\n\n"
                                        "Use 'Borrow Resource' instead of 'Reserve Resource' "
-                                       "when the book is available.").arg(resourceTitle));
+                                       "when the item is available.").arg(resource->getTitle()));
         return;
     }
+
     bool ok;
     QString userId = QInputDialog::getText(this, "Reserve Resource",
-                                          QString("Enter User ID to reserve '%1':").arg(resourceTitle),
+                                          QString("Enter User ID to reserve '%1':").arg(resource->getTitle()),
                                           QLineEdit::Normal, "", &ok);
     if (!ok || userId.isEmpty()) {
         return;
     }
-      try {
-        QString reservationId = m_libraryManager->reserveResource(userId, resourceId);
+
+    try {
+        const QString reservationId = m_libraryManager->reserveResource(userId, m_selectedResourceId);
         if (!reservationId.isEmpty()) {
-            showMessage(QString("Resource reserved successfully! Reservation ID: %1").arg(reservationId));
-            updateResourceTable(); 
+            showMessage(QString("Reservation created successfully. Reservation ID: %1").arg(reservationId));
+            refreshAllData();
         } else {
             QMessageBox::warning(this, "Reservation Failed", "Failed to create reservation.");
         }
@@ -942,18 +949,28 @@ void MainWindow::onLoanSelectionChanged() {
     }
 }
 void MainWindow::onReturnBookClicked() {
-    int selectedRow = m_activeLoanTable->currentRow();
-    if (selectedRow < 0) {
+    if (!validateLoanSelection()) {
+        return;
+    }
+
+    Loan* selectedLoan = nullptr;
+    for (Loan* loan : m_libraryManager->getActiveLoans()) {
+        if (loan->getLoanId() == m_selectedLoanId) {
+            selectedLoan = loan;
+            break;
+        }
+    }
+
+    if (!selectedLoan) {
         showError("Please select a loan to return.");
         return;
     }
-    QString loanId = m_activeLoanTable->item(selectedRow, 0)->text();
-    QString resourceTitle = m_activeLoanTable->item(selectedRow, 2)->text();
+
     int ret = QMessageBox::question(this, "Return Resource", 
-                                  QString("Return '%1'?").arg(resourceTitle),
+                                  QString("Return '%1'?").arg(selectedLoan->getResourceTitle()),
                                   QMessageBox::Yes | QMessageBox::No);
     if (ret == QMessageBox::Yes) {
-        if (m_libraryManager->returnResource(loanId)) {
+        if (m_libraryManager->returnResource(m_selectedLoanId)) {
             updateLoanTables();
             updateResourceTable();
             updateUserTable();
@@ -964,19 +981,29 @@ void MainWindow::onReturnBookClicked() {
     }
 }
 void MainWindow::onRenewLoanClicked() {
-    int selectedRow = m_activeLoanTable->currentRow();
-    if (selectedRow < 0) {
+    if (!validateLoanSelection()) {
+        return;
+    }
+
+    Loan* selectedLoan = nullptr;
+    for (Loan* loan : m_libraryManager->getActiveLoans()) {
+        if (loan->getLoanId() == m_selectedLoanId) {
+            selectedLoan = loan;
+            break;
+        }
+    }
+
+    if (!selectedLoan) {
         showError("Please select a loan to renew.");
         return;
     }
-    QString loanId = m_activeLoanTable->item(selectedRow, 0)->text();
-    QString resourceTitle = m_activeLoanTable->item(selectedRow, 2)->text();
+
     bool ok;
     int days = QInputDialog::getInt(this, "Renew Loan", 
-                                  QString("Renew '%1' for how many days?").arg(resourceTitle),
+                                  QString("Renew '%1' for how many days?").arg(selectedLoan->getResourceTitle()),
                                   14, 1, 30, 1, &ok);
     if (ok) {
-        QDateTime newDueDate = m_libraryManager->renewLoan(loanId, days);
+        QDateTime newDueDate = m_libraryManager->renewLoan(m_selectedLoanId, days);
         if (!newDueDate.isNull()) {
             updateLoanTables();
             showMessage(QString("Loan renewed until %1").arg(newDueDate.toString("yyyy-MM-dd")));
@@ -1039,36 +1066,44 @@ void MainWindow::onUserRemoved(const QString& userId) {
     loadUserData();
 }
 void MainWindow::onResourceBorrowed(const QString& loanId, const QString& userId, const QString& resourceId) { 
-    showMessage(QString("Resource borrowed - Loan: %1").arg(loanId));
+    showMessage(QString("Resource borrowed. Loan: %1, User: %2, Resource: %3")
+                    .arg(loanId, userId, resourceId));
     updateResourceTable();
     updateLoanTables();
 }
 void MainWindow::onResourceReturned(const QString& loanId, const QString& userId, const QString& resourceId) { 
-    showMessage(QString("Resource returned - Loan: %1").arg(loanId));
+    showMessage(QString("Resource returned. Loan: %1, User: %2, Resource: %3")
+                    .arg(loanId, userId, resourceId));
     updateResourceTable();
     updateLoanTables();
 }
 void MainWindow::onLoanRenewed(const QString& loanId, const QDateTime& newDueDate) { 
-    showMessage(QString("Loan renewed: %1").arg(loanId));
+    showMessage(QString("Loan renewed: %1, due %2")
+                    .arg(loanId, newDueDate.toString("yyyy-MM-dd")));
     updateLoanTables();
 }
 void MainWindow::onItemOverdue(const QString& loanId, const QString& userId, const QString& resourceId) { 
-    showMessage(QString("⚠️ Item overdue - Loan: %1").arg(loanId));
+    showMessage(QString("Item overdue. Loan: %1, User: %2, Resource: %3")
+                    .arg(loanId, userId, resourceId));
 }
 void MainWindow::onResourceReserved(const QString& reservationId, const QString& userId, const QString& resourceId) {
-    showMessage(QString("📝 Resource reserved successfully! User: %1, Reservation ID: %2").arg(userId, reservationId));
+    showMessage(QString("Reservation created. User: %1, Reservation: %2, Resource: %3")
+                    .arg(userId, reservationId, resourceId));
     updateResourceTable(); 
 }
 void MainWindow::onReservationCancelled(const QString& reservationId, const QString& userId, const QString& resourceId) {
-    showMessage(QString("❌ Reservation cancelled - User: %1, Reservation ID: %2").arg(userId, reservationId));
+    showMessage(QString("Reservation cancelled. User: %1, Reservation: %2, Resource: %3")
+                    .arg(userId, reservationId, resourceId));
     updateResourceTable();
 }
 void MainWindow::onReservationExpired(const QString& reservationId, const QString& userId, const QString& resourceId) {
-    showMessage(QString("⏰ Reservation expired - User: %1, Reservation ID: %2").arg(userId, reservationId));
+    showMessage(QString("Reservation expired. User: %1, Reservation: %2, Resource: %3")
+                    .arg(userId, reservationId, resourceId));
     updateResourceTable();
 }
 void MainWindow::onReservedResourceAvailable(const QString& reservationId, const QString& userId, const QString& resourceId) {
-    showMessage(QString("🔔 NOTIFICATION: Reserved resource is now available! User: %1, Reservation ID: %2").arg(userId, reservationId));
+    showMessage(QString("Reserved resource is now available. User: %1, Reservation: %2")
+                    .arg(userId, reservationId));
     QMessageBox::information(this, "Resource Available", 
                            QString("The resource you reserved is now available for pickup!\n\n"
                                   "User ID: %1\n"

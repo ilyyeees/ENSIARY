@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QJsonObject>
 #include <memory>
+#include <string>
 class Resource {
 public:
     enum class Category {
@@ -64,10 +65,12 @@ public:
 class ResourceException : public std::exception {
 private:
     QString m_message;
+    std::string m_messageStd;
 public:
-    explicit ResourceException(const QString& message) : m_message(message) {}
+    explicit ResourceException(const QString& message)
+        : m_message(message), m_messageStd(message.toStdString()) {}
     const char* what() const noexcept override {
-        return m_message.toStdString().c_str();
+        return m_messageStd.c_str();
     }
     QString getMessage() const { return m_message; }
 };

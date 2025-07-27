@@ -47,9 +47,10 @@ bool Loan::renewLoan(int daysToExtend) {
     return true;
 }
 void Loan::returnItem() {
+    const bool wasOverdue = QDateTime::currentDateTime() > m_dueDate;
     m_returnDate = QDateTime::currentDateTime();
     m_status = Status::Returned;
-    if (isOverdue()) {
+    if (wasOverdue) {
         calculateFine();
     }
 }

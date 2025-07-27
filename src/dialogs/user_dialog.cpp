@@ -249,6 +249,13 @@ bool UserDialog::validateInput() {
         m_nameEdit->setStyleSheet(requiredStyle);
         showValidationError("Full name is required.");
         isValid = false;
+    } else {
+        const QStringList nameParts = m_nameEdit->text().trimmed().split(' ', Qt::SkipEmptyParts);
+        if (nameParts.size() < 2) {
+            m_nameEdit->setStyleSheet(requiredStyle);
+            showValidationError("Enter both first and last name.");
+            isValid = false;
+        }
     }
     if (m_emailEdit->text().trimmed().isEmpty()) {
         m_emailEdit->setStyleSheet(requiredStyle);

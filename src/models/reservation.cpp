@@ -56,7 +56,7 @@ QString Reservation::getFormattedInfo() const {
         if (daysLeft >= 0) {
             info += QString("Days until expiration: %1\n").arg(daysLeft);
         } else {
-            info += "⚠️ EXPIRED\n";
+            info += "Expired\n";
         }
     }
     if (!m_notes.isEmpty()) {

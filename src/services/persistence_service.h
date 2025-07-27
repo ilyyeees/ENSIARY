@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <vector>
 #include <memory>
+#include <string>
 class Resource;
 class Book;
 class Article;
@@ -22,7 +23,7 @@ private:
     QString m_reservationsFile;
     QString m_configFile;
 public:
-    explicit PersistenceService(const QString& dataDirectory = "data");
+    explicit PersistenceService(const QString& dataDirectory = "");
     bool saveLibraryData(const LibraryManager& libraryManager);
     bool loadLibraryData(LibraryManager& libraryManager);
     bool saveResources(const std::vector<std::unique_ptr<Resource>>& resources);
@@ -80,10 +81,12 @@ private:
 class PersistenceException : public std::exception {
 private:
     QString m_message;
+    std::string m_messageStd;
 public:
-    explicit PersistenceException(const QString& message) : m_message(message) {}
+    explicit PersistenceException(const QString& message)
+        : m_message(message), m_messageStd(message.toStdString()) {}
     const char* what() const noexcept override {
-        return m_message.toStdString().c_str();
+        return m_messageStd.c_str();
     }
     QString getMessage() const { return m_message; }
 };
