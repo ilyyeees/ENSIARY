@@ -1,3 +1,16 @@
+# CMake build trees and generated metadata
+/build/
+/build-*/
+/cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+CTestTestfile.cmake
+Testing/
+cmake_install.cmake
+compile_commands.json
+install_manifest.txt
+CMakeUserPresets.json
+
 # Qt-specific files
 *.pro.user
 *.pro.user.*
@@ -11,7 +24,6 @@ ui_*.h
 *.qmlc
 *.jsc
 Makefile*
-*build-*
 *.qm
 .qmake.cache
 .qmake.stash
@@ -40,6 +52,9 @@ CMakeLists.txt.user*
 *.so.*
 *.dll
 *.dylib
+*.gcda
+*.gcno
+*.profraw
 
 # Qt-es
 object_script.*.Release

@@ -2,6 +2,8 @@
 #include <QMessageBox>
 #include <QDateTime>
 #include <QHeaderView>
+#include <QInputDialog>
+#include <QSignalBlocker>
 UserLoansDialog::UserLoansDialog(User* user, LibraryManager* libraryManager, QWidget* parent)
     : QDialog(parent), m_user(user), m_libraryManager(libraryManager) {
     setWindowTitle(QString("Loans for %1").arg(user ? user->getName() : "Unknown User"));
@@ -12,88 +14,6 @@ UserLoansDialog::UserLoansDialog(User* user, LibraryManager* libraryManager, QWi
     loadLoanData();
 }
 void UserLoansDialog::setupUI() {
-    QString styleSheet = R"(
-        QDialog {
-            background-color: #ffffff;
-            color: #1e3a8a;
-        }
-        QGroupBox {
-            font-weight: bold;
-            font-size: 14px;
-            color: #1e3a8a;
-            border: 2px solid #2563eb;
-            border-radius: 8px;
-            margin-top: 10px;
-            padding-top: 10px;
-            background-color: #fefefe;
-        }
-        QGroupBox::title {
-            subcontrol-origin: margin;
-            left: 10px;
-            padding: 0 10px 0 10px;
-            color: #1e3a8a;
-            background-color: #fed7aa;
-            border-radius: 4px;
-        }
-        QLabel {
-            color: #1e3a8a;
-            font-size: 12px;
-            font-weight: bold;
-        }
-          QTableWidget {
-            background-color: #ffffff;
-            alternate-background-color: #fef3c7;
-            selection-background-color: #f97316;
-            selection-color: #ffffff;
-            border: 2px solid #2563eb;
-            border-radius: 8px;
-            gridline-color: #d1d5db;
-            font-size: 12px;
-            color: #1e3a8a;
-        }
-        QTableWidget::item {
-            color: #1e3a8a;
-            padding: 8px;
-        }
-        QTableWidget::item:selected {
-            background-color: #f97316;
-            color: #ffffff;
-        }
-        QTableWidget::item:alternate {
-            background-color: #fef3c7;
-            color: #1e3a8a;
-        }
-        QHeaderView::section {
-            background-color: #1e3a8a;
-            color: #ffffff;
-            padding: 10px;
-            border: 1px solid #2563eb;
-            font-weight: bold;
-            font-size: 13px;
-        }
-        QPushButton {
-            background-color: #f97316;
-            color: #ffffff;
-            border: none;
-            padding: 10px 20px;
-            border-radius: 6px;
-            font-weight: bold;
-            font-size: 12px;
-            min-height: 30px;
-            min-width: 80px;
-        }
-        QPushButton:hover {
-            background-color: #ea580c;
-        }
-        QPushButton:pressed {
-            background-color: #c2410c;
-        }
-        QPushButton:disabled {
-            background-color: #9ca3af;
-            color: #6b7280;
-        }
-    )";
-    this->setStyleSheet(styleSheet);
     m_mainLayout = new QVBoxLayout(this);
     m_userInfoGroup = new QGroupBox("User Information");
     QVBoxLayout* userInfoLayout = new QVBoxLayout(m_userInfoGroup);
@@ -116,8 +36,13 @@ void UserLoansDialog::setupUI() {
     QStringList currentHeaders = {"Loan ID", "Resource", "Borrow Date", "Due Date", "Status"};
     m_currentLoansTable->setHorizontalHeaderLabels(currentHeaders);
     m_currentLoansTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_currentLoansTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_currentLoansTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_currentLoansTable->setAlternatingRowColors(true);
-    m_currentLoansTable->horizontalHeader()->setStretchLastSection(true);
+    m_currentLoansTable->setSortingEnabled(true);
+    m_currentLoansTable->verticalHeader()->setVisible(false);
+    m_currentLoansTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_currentLoansTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     currentLoansLayout->addWidget(m_currentLoansTable);
     m_splitter->addWidget(m_currentLoansGroup);
     m_historyGroup = new QGroupBox("Loan History");
@@ -127,8 +52,13 @@ void UserLoansDialog::setupUI() {
     QStringList historyHeaders = {"Loan ID", "Resource", "Borrow Date", "Return Date"};
     m_historyTable->setHorizontalHeaderLabels(historyHeaders);
     m_historyTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_historyTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_historyTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_historyTable->setAlternatingRowColors(true);
-    m_historyTable->horizontalHeader()->setStretchLastSection(true);
+    m_historyTable->setSortingEnabled(true);
+    m_historyTable->verticalHeader()->setVisible(false);
+    m_historyTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_historyTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     historyLayout->addWidget(m_historyTable);
     m_splitter->addWidget(m_historyGroup);
     m_detailsGroup = new QGroupBox("Loan Details");
@@ -144,6 +74,9 @@ void UserLoansDialog::setupUI() {
     m_splitter->setStretchFactor(2, 1); 
     m_mainLayout->addWidget(m_splitter);
     m_buttonLayout = new QHBoxLayout();
+    m_feedbackLabel = new QLabel();
+    m_feedbackLabel->setWordWrap(true);
+    m_mainLayout->addWidget(m_feedbackLabel);
     m_returnBtn = new QPushButton("Return Selected Loan");
     m_renewBtn = new QPushButton("Renew Selected Loan");
     m_refreshBtn = new QPushButton("Refresh");
@@ -156,8 +89,9 @@ void UserLoansDialog::setupUI() {
     m_buttonLayout->addWidget(m_refreshBtn);
     m_buttonLayout->addWidget(m_closeBtn);
     m_mainLayout->addLayout(m_buttonLayout);
-    if (m_user) {        m_userNameLabel->setText(QString("<b>Name:</b> %1").arg(m_user->getName()));
-        m_userEmailLabel->setText(QString("<b>Email:</b> %1").arg(m_user->getEmail()));
+    if (m_user) {
+        m_userNameLabel->setText(QString("<b>Name:</b> %1").arg(m_user->getName().toHtmlEscaped()));
+        m_userEmailLabel->setText(QString("<b>Email:</b> %1").arg(m_user->getEmail().toHtmlEscaped()));
         m_userTypeLabel->setText(QString("<b>Type:</b> %1").arg(User::typeToString(m_user->getType())));
         m_userStatusLabel->setText(QString("<b>Status:</b> %1").arg(User::statusToString(m_user->getStatus())));
         m_currentLoansCountLabel->setText(QString("<b>Current Loans:</b> %1 / %2").arg(m_user->getCurrentLoans().size()).arg(m_user->getMaxLoans()));
@@ -173,6 +107,9 @@ void UserLoansDialog::setupConnections() {
 }
 void UserLoansDialog::loadLoanData() {
     if (!m_user || !m_libraryManager) return;
+    m_selectedLoanId.clear();
+    m_currentLoansTable->clearSelection();
+    m_historyTable->clearSelection();
     m_currentLoans.clear();
     const auto& userLoans = m_user->getCurrentLoans();
     for (const auto& loan : userLoans) {
@@ -187,13 +124,18 @@ void UserLoansDialog::loadLoanData() {
     }
     populateCurrentLoans();
     populateLoanHistory();
+    updateLoanDetails();
     updateButtonStates();
 }
 void UserLoansDialog::populateCurrentLoans() {
-    m_currentLoansTable->setRowCount(m_currentLoans.size());
+    const QSignalBlocker blocker(m_currentLoansTable);
+    m_currentLoansTable->setSortingEnabled(false);
+    m_currentLoansTable->setRowCount(static_cast<int>(m_currentLoans.size()));
     for (size_t i = 0; i < m_currentLoans.size(); ++i) {
         const Loan* loan = m_currentLoans[i].get();
-        m_currentLoansTable->setItem(i, 0, new QTableWidgetItem(loan->getId()));
+        auto* idItem = new QTableWidgetItem(loan->getId());
+        idItem->setData(Qt::UserRole, loan->getId());
+        m_currentLoansTable->setItem(static_cast<int>(i), 0, idItem);
         Resource* resource = m_libraryManager->findResourceById(loan->getResourceId());
         QString resourceTitle = resource ? resource->getTitle() : "Unknown Resource";
         m_currentLoansTable->setItem(i, 1, new QTableWidgetItem(resourceTitle));
@@ -209,18 +151,24 @@ void UserLoansDialog::populateCurrentLoans() {
             }
         }
     }
+    m_currentLoansTable->setSortingEnabled(true);
 }
 void UserLoansDialog::populateLoanHistory() {
-    m_historyTable->setRowCount(m_loanHistory.size());
+    const QSignalBlocker blocker(m_historyTable);
+    m_historyTable->setSortingEnabled(false);
+    m_historyTable->setRowCount(static_cast<int>(m_loanHistory.size()));
     for (size_t i = 0; i < m_loanHistory.size(); ++i) {
         const Loan* loan = m_loanHistory[i].get();
-        m_historyTable->setItem(i, 0, new QTableWidgetItem(loan->getId()));
+        auto* idItem = new QTableWidgetItem(loan->getId());
+        idItem->setData(Qt::UserRole, loan->getId());
+        m_historyTable->setItem(static_cast<int>(i), 0, idItem);
         Resource* resource = m_libraryManager->findResourceById(loan->getResourceId());
         QString resourceTitle = resource ? resource->getTitle() : "Unknown Resource";
         m_historyTable->setItem(i, 1, new QTableWidgetItem(resourceTitle));
         m_historyTable->setItem(i, 2, new QTableWidgetItem(loan->getBorrowDate().toString("yyyy-MM-dd")));
         m_historyTable->setItem(i, 3, new QTableWidgetItem(loan->getReturnDate().toString("yyyy-MM-dd")));
     }
+    m_historyTable->setSortingEnabled(true);
 }
 void UserLoansDialog::onLoanSelectionChanged() {
     QTableWidget* senderTable = qobject_cast<QTableWidget*>(sender());
@@ -233,16 +181,16 @@ void UserLoansDialog::onLoanSelectionChanged() {
         return;
     }
     if (senderTable == m_currentLoansTable) {
+        const QSignalBlocker blocker(m_historyTable);
         m_historyTable->clearSelection();
-        if (selectedRow < static_cast<int>(m_currentLoans.size())) {
-            m_selectedLoanId = m_currentLoans[selectedRow]->getId();
-        }
+        m_historyTable->setCurrentCell(-1, -1);
     } else if (senderTable == m_historyTable) {
+        const QSignalBlocker blocker(m_currentLoansTable);
         m_currentLoansTable->clearSelection();
-        if (selectedRow < static_cast<int>(m_loanHistory.size())) {
-            m_selectedLoanId = m_loanHistory[selectedRow]->getId();
-        }
+        m_currentLoansTable->setCurrentCell(-1, -1);
     }
+    QTableWidgetItem* idItem = senderTable->item(selectedRow, 0);
+    m_selectedLoanId = idItem ? idItem->data(Qt::UserRole).toString() : QString();
     updateLoanDetails();
     updateButtonStates();
 }
@@ -296,22 +244,31 @@ void UserLoansDialog::updateLoanDetails() {
 }
 void UserLoansDialog::updateButtonStates() {
     bool hasCurrentLoanSelected = false;
+    bool canRenew = false;
     if (!m_selectedLoanId.isEmpty()) {
         for (const auto& loan : m_currentLoans) {
             if (loan->getId() == m_selectedLoanId) {
                 hasCurrentLoanSelected = true;
+                canRenew = loan->canBeRenewed();
                 break;
             }
         }
     }
     m_returnBtn->setEnabled(hasCurrentLoanSelected);
-    m_renewBtn->setEnabled(hasCurrentLoanSelected);
+    m_renewBtn->setEnabled(canRenew);
 }
 void UserLoansDialog::onReturnLoan() {
     if (m_selectedLoanId.isEmpty()) return;
+    const auto confirmation = QMessageBox::question(
+        this,
+        "Return Resource",
+        "Return the selected resource now?",
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No);
+    if (confirmation != QMessageBox::Yes) return;
     try {
         if (m_libraryManager->returnResource(m_selectedLoanId)) {
-            QMessageBox::information(this, "Success", "Loan returned successfully!");
+            m_feedbackLabel->setText("Resource returned successfully.");
             onRefresh();
         } else {
             QMessageBox::warning(this, "Error", "Failed to return loan.");
@@ -323,10 +280,15 @@ void UserLoansDialog::onReturnLoan() {
 void UserLoansDialog::onRenewLoan() {
     if (m_selectedLoanId.isEmpty()) return;
     try {
-        QDateTime newDueDate = m_libraryManager->renewLoan(m_selectedLoanId);
+        bool accepted = false;
+        const int days = QInputDialog::getInt(
+            this, "Renew Loan", "Extend the due date by how many days?", 14, 1, 30, 1, &accepted);
+        if (!accepted) return;
+        QDateTime newDueDate = m_libraryManager->renewLoan(m_selectedLoanId, days);
         if (!newDueDate.isNull()) {
-            QMessageBox::information(this, "Success", 
-                QString("Loan renewed successfully! New due date: %1").arg(newDueDate.toString("yyyy-MM-dd")));
+            m_feedbackLabel->setText(
+                QString("Loan renewed successfully. New due date: %1")
+                    .arg(newDueDate.toString("yyyy-MM-dd")));
             onRefresh();
         } else {
             QMessageBox::warning(this, "Error", "Failed to renew loan.");

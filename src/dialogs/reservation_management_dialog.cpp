@@ -31,7 +31,13 @@ ReservationManagementDialog::ReservationManagementDialog(LibraryManager* library
     setWindowTitle("Reservation Management - Admin Panel");
     setModal(true);
     resize(800, 600);
+    setMinimumSize(640, 460);
     setupUI();
+    if (!m_libraryManager) {
+        m_createButton->setEnabled(false);
+        m_statusLabel->setText("Reservation data is unavailable.");
+        return;
+    }
     populateUserComboBox();
     populateResourceComboBox();
     populateActiveReservations();
@@ -95,6 +101,7 @@ void ReservationManagementDialog::setupCreateReservationTab()
     createLayout->addStretch();
     formLayout->addLayout(createLayout);
     m_statusLabel = new QLabel();
+    m_statusLabel->setWordWrap(true);
     m_statusLabel->setStyleSheet("QLabel { color: blue; font-weight: bold; }");
     formLayout->addWidget(m_statusLabel);
     layout->addWidget(formGroup);
@@ -121,7 +128,12 @@ void ReservationManagementDialog::setupActiveReservationsTab()
     m_activeReservationsTable->setHorizontalHeaderLabels(headers);
     m_activeReservationsTable->horizontalHeader()->setStretchLastSection(true);
     m_activeReservationsTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_activeReservationsTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_activeReservationsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_activeReservationsTable->setAlternatingRowColors(true);
+    m_activeReservationsTable->verticalHeader()->setVisible(false);
+    m_activeReservationsTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_activeReservationsTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     connect(m_activeReservationsTable, &QTableWidget::itemSelectionChanged,
             this, &ReservationManagementDialog::onActiveReservationSelectionChanged);
     layout->addWidget(m_activeReservationsTable);
@@ -131,6 +143,7 @@ void ReservationManagementDialog::setupActiveReservationsTab()
     connect(m_viewDetailsButton, &QPushButton::clicked, this, &ReservationManagementDialog::onViewReservationDetails);
     actionLayout->addWidget(m_viewDetailsButton);
     m_cancelButton = new QPushButton("Cancel Reservation");
+    m_cancelButton->setObjectName("destructiveButton");
     m_cancelButton->setEnabled(false);
     connect(m_cancelButton, &QPushButton::clicked, this, &ReservationManagementDialog::onCancelReservation);
     actionLayout->addWidget(m_cancelButton);
@@ -154,13 +167,35 @@ void ReservationManagementDialog::setupReservationHistoryTab()
     layout->addLayout(headerLayout);
     m_historyTable = new QTableWidget();
     m_historyTable->setColumnCount(6);
-    QStringList headers = {"User", "Resource", "Reserved Date", "Completed Date", "Status", "Outcome"};
+    QStringList headers = {"User", "Resource", "Reserved Date", "Expiry Date", "Status", "Outcome"};
     m_historyTable->setHorizontalHeaderLabels(headers);
     m_historyTable->horizontalHeader()->setStretchLastSection(true);
     m_historyTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_historyTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_historyTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_historyTable->setToolTip("Double-click a reservation to view its details.");
     m_historyTable->setAlternatingRowColors(true);
+    m_historyTable->verticalHeader()->setVisible(false);
+    m_historyTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_historyTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     connect(m_historyTable, &QTableWidget::itemSelectionChanged,
             this, &ReservationManagementDialog::onHistoryReservationSelectionChanged);
+    connect(m_historyTable, &QTableWidget::itemDoubleClicked, this,
+            [this](QTableWidgetItem* item) {
+                if (!item || !m_libraryManager) return;
+                QTableWidgetItem* idItem = m_historyTable->item(item->row(), 0);
+                const QString reservationId = idItem
+                    ? idItem->data(Qt::UserRole).toString()
+                    : QString();
+                Reservation* reservation = nullptr;
+                for (Reservation* candidate : m_libraryManager->getReservationHistory()) {
+                    if (candidate && candidate->getId() == reservationId) {
+                        reservation = candidate;
+                        break;
+                    }
+                }
+                if (reservation) showReservationDetails(reservation);
+            });
     layout->addWidget(m_historyTable);
 }
 void ReservationManagementDialog::populateUserComboBox()
@@ -169,6 +204,9 @@ void ReservationManagementDialog::populateUserComboBox()
     m_userComboBox->addItem("Select a user...", "");
     auto users = m_libraryManager->getAllUsers();
     for (const User* user : users) {
+        if (!user || !user->canBorrow()) {
+            continue;
+        }
         QString displayText = QString("%1 - %2 (%3)")
                                 .arg(user->getName())
                                 .arg(user->getEmail())
@@ -182,7 +220,9 @@ void ReservationManagementDialog::populateResourceComboBox()
     m_resourceComboBox->addItem("Select a resource...", "");
     auto resources = m_libraryManager->getAllResources();
     for (const Resource* resource : resources) {
-        if (resource->isAvailable()) {
+        if (!resource ||
+            (resource->getStatus() != Resource::Status::Borrowed &&
+             resource->getStatus() != Resource::Status::Reserved)) {
             continue;
         }
 
@@ -196,7 +236,12 @@ void ReservationManagementDialog::populateResourceComboBox()
 void ReservationManagementDialog::populateActiveReservations()
 {
     auto reservations = m_libraryManager->getActiveReservations();
-    m_activeReservationsTable->setRowCount(reservations.size());
+    m_selectedActiveReservationId.clear();
+    m_cancelButton->setEnabled(false);
+    m_viewDetailsButton->setEnabled(false);
+    m_activeReservationsTable->clearSelection();
+    m_activeReservationsTable->setCurrentCell(-1, -1);
+    m_activeReservationsTable->setRowCount(static_cast<int>(reservations.size()));
     for (size_t i = 0; i < reservations.size(); ++i) {
         const Reservation* reservation = reservations[i];
         User* user = m_libraryManager->findUserById(reservation->getUserId());
@@ -222,13 +267,15 @@ void ReservationManagementDialog::populateActiveReservations()
 void ReservationManagementDialog::populateReservationHistory()
 {
     auto history = m_libraryManager->getReservationHistory();
-    m_historyTable->setRowCount(history.size());
+    m_selectedHistoryReservationId.clear();
+    m_historyTable->clearSelection();
+    m_historyTable->setCurrentCell(-1, -1);
+    m_historyTable->setRowCount(static_cast<int>(history.size()));
     for (size_t i = 0; i < history.size(); ++i) {
         const Reservation* reservation = history[i];
         User* user = m_libraryManager->findUserById(reservation->getUserId());
-        Resource* resource = m_libraryManager->findResourceById(reservation->getResourceId());
-        QString userName = user ? user->getName() : "Unknown User";
-        QString resourceTitle = resource ? resource->getTitle() : "Unknown Resource";
+        const QString userName = user ? user->getName() : reservation->getUserId();
+        const QString resourceTitle = reservation->getResourceTitle();
         m_historyTable->setItem(i, 0, new QTableWidgetItem(userName));
         m_historyTable->setItem(i, 1, new QTableWidgetItem(resourceTitle));
         m_historyTable->setItem(i, 2, new QTableWidgetItem(reservation->getReservationDate().toString("yyyy-MM-dd hh:mm")));        m_historyTable->setItem(i, 3, new QTableWidgetItem(reservation->getExpirationDate().toString("yyyy-MM-dd hh:mm")));
@@ -262,13 +309,13 @@ void ReservationManagementDialog::onCreateReservation()
     try {
         const QString reservationId = m_libraryManager->reserveResource(userId, resourceId, expirationDays);
         if (!reservationId.isEmpty()) {
-            m_statusLabel->setText("Reservation created successfully.");
-            m_statusLabel->setStyleSheet("QLabel { color: green; font-weight: bold; }");
             onRefreshData();
-            m_tabWidget->setCurrentIndex(1);
             m_userComboBox->setCurrentIndex(0);
             m_resourceComboBox->setCurrentIndex(0);
             m_expiryDateEdit->setDate(QDate::currentDate().addDays(7));
+            m_statusLabel->setText("Reservation created successfully.");
+            m_statusLabel->setStyleSheet("QLabel { color: #166534; font-weight: bold; }");
+            m_tabWidget->setCurrentIndex(1);
         } else {
             m_statusLabel->setText("Failed to create reservation.");
             m_statusLabel->setStyleSheet("QLabel { color: red; font-weight: bold; }");
@@ -285,14 +332,21 @@ void ReservationManagementDialog::onCancelReservation()
     }
     int ret = QMessageBox::question(this, "Cancel Reservation",
                                     "Are you sure you want to cancel this reservation?",
-                                    QMessageBox::Yes | QMessageBox::No);
+                                    QMessageBox::Yes | QMessageBox::No,
+                                    QMessageBox::No);
     if (ret == QMessageBox::Yes) {
-        bool success = m_libraryManager->cancelReservation(m_selectedActiveReservationId);
-        if (success) {
-            QMessageBox::information(this, "Success", "Reservation cancelled successfully.");
-            onRefreshData();
-        } else {
-            QMessageBox::warning(this, "Error", "Failed to cancel reservation.");
+        try {
+            bool success = m_libraryManager->cancelReservation(m_selectedActiveReservationId);
+            if (success) {
+                onRefreshData();
+                m_activeCountLabel->setText(
+                    m_activeCountLabel->text() + " — reservation cancelled successfully");
+            } else {
+                QMessageBox::warning(this, "Error", "The selected reservation is no longer active.");
+            }
+        } catch (const std::exception& e) {
+            QMessageBox::critical(this, "Error",
+                                  QString("Unable to cancel reservation: %1").arg(e.what()));
         }
     }
 }

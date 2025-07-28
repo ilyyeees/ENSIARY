@@ -48,7 +48,7 @@ public:
     int getMaxRenewals() const { return m_maxRenewals; }
     double getFineAmount() const { return m_fineAmount; }
     QString getNotes() const { return m_notes; }
-    void setResourceTitle(const QString& title) { m_resourceTitle = title; }
+    void setResourceTitle(const QString& title);
     void setDueDate(const QDateTime& dueDate);
     void setReturnDate(const QDateTime& returnDate);
     void setStatus(Status status);
@@ -58,8 +58,13 @@ public:
     void returnItem();
     void markAsLost();
     void calculateFine(double dailyFineRate = 0.50);
+    bool refreshOverdueStatus();
     bool isOverdue() const;
-    bool isActive() const { return m_status == Status::Active; }
+    bool isActive() const {
+        return m_status == Status::Active ||
+               m_status == Status::Renewed ||
+               m_status == Status::Overdue;
+    }
     bool isReturned() const { return m_status == Status::Returned; }
     bool canBeRenewed() const;
     int getDaysOverdue() const;

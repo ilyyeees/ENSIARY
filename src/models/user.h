@@ -9,6 +9,7 @@
 #include <memory>
 #include <string>
 #include "loan.h"
+class LibraryManager;
 class User {
 public:    enum class UserType {
         Student,
@@ -99,9 +100,14 @@ public:
     bool operator==(const User& other) const;
     bool operator<(const User& other) const;
 private:
+    friend class LibraryManager;
     void validateUserData() const;
     void setDefaultBorrowLimit();
     std::unique_ptr<Loan> cloneLoan(const Loan& loan) const;
+    void clearLoanRecords();
+    void synchronizeCurrentLoan(const Loan& loan);
+    void synchronizeLoanHistory(const Loan& loan);
+    bool removeCurrentLoan(const QString& loanId);
 };
 class UserException : public std::exception {
 private:

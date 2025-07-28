@@ -68,6 +68,8 @@ private:
     QString m_selectedResourceId;
     QString m_selectedUserId;
     QString m_selectedLoanId;
+    bool m_isDirty;
+    bool m_isLoading;
 public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow();
@@ -100,8 +102,6 @@ private slots:
     void onRemoveEventClicked();
     void onRefreshStatsClicked();
     void onAutoRefresh();
-    void onDataSaved();
-    void onDataLoaded();
     void onResourceAdded(const QString& resourceId);
     void onResourceRemoved(const QString& resourceId);
     void onUserAdded(const QString& userId);
@@ -143,20 +143,16 @@ private:
     void showAddResourceDialog();
     void showEditResourceDialog(Resource* resource);
     void showAddUserDialog();
-    void showEditUserDialog(User* user);
-    void showUserLoansDialog(User* user);
-    void showAddEventDialog();
     void showMessage(const QString& message, int timeout = 3000);
     void showError(const QString& error);
     void showSuccess(const QString& message);
     bool confirmAction(const QString& message);
+    void setDirty(bool dirty = true);
+    QString selectEligibleUser(const QString& title, const QString& prompt,
+                               const QString& reservedResourceId = QString());
     void updateStatistics();
-    QString formatResourceInfo(const Resource& resource);
-    QString formatUserInfo(const User& user);
-    QString formatLoanInfo(const Loan& loan);
-    void saveData();
+    bool saveData();
     void loadData();
-    void autoSaveData();
     bool validateResourceSelection();
     bool validateUserSelection();
     bool validateLoanSelection();

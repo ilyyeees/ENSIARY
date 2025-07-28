@@ -1,12 +1,12 @@
 #include "thesis.h"
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QStringList>
 #include <algorithm>
 Thesis::Thesis(const QString& id, const QString& title, const QString& author, int publicationYear)
     : Resource(id, title, author, publicationYear, Resource::Category::Thesis), 
       m_degreeLevel(DegreeLevel::Bachelors) {
     initializeThesis();
-    validateThesisData();
 }
 Thesis::Thesis(const Thesis& other)
     : Resource(other), m_supervisor(other.m_supervisor), m_university(other.m_university),
@@ -43,6 +43,15 @@ void Thesis::setDepartment(const QString& department) {
     m_department = department.trimmed();
 }
 void Thesis::setDegreeLevel(DegreeLevel level) {
+    switch (level) {
+        case DegreeLevel::Bachelors:
+        case DegreeLevel::Masters:
+        case DegreeLevel::PhD:
+        case DegreeLevel::Postdoc:
+            break;
+        default:
+            throw ThesisException("Invalid thesis degree level");
+    }
     m_degreeLevel = level;
 }
 void Thesis::setKeywords(const QString& keywords) {
@@ -85,19 +94,36 @@ QJsonObject Thesis::toJson() const {
     return json;
 }
 void Thesis::fromJson(const QJsonObject& json) {
-    m_id = json["id"].toString(m_id);
-    setTitle(json["title"].toString());
-    setAuthor(json["author"].toString());
-    setPublicationYear(json["publicationYear"].toInt(2024));
-    setCategory(stringToCategory(json["category"].toString()));
-    setStatus(stringToStatus(json["status"].toString()));
-    m_dateAdded = QDateTime::fromString(json["dateAdded"].toString(), Qt::ISODate);
-    setDescription(json["description"].toString());
-    m_supervisor = json["supervisor"].toString();
-    m_university = json["university"].toString();
-    m_department = json["department"].toString();
-    m_degreeLevel = stringToDegreeLevel(json["degreeLevel"].toString());
-    m_keywords = json["keywords"].toString();
+    const QString statusString = json["status"].toString();
+    const QString degreeString = json["degreeLevel"].toString();
+    const QStringList validStatuses = {"Available", "Borrowed", "Reserved", "Maintenance", "Lost"};
+    const QStringList validDegrees = {"Bachelor's", "Master's", "PhD", "Postdoc"};
+    if (json["type"].toString() != "Thesis" || json["category"].toString() != "Thesis") {
+        throw ThesisException("Thesis JSON has an incompatible type or category");
+    }
+    if (!validStatuses.contains(statusString)) {
+        throw ThesisException("Unknown resource status: " + statusString);
+    }
+    if (!validDegrees.contains(degreeString)) {
+        throw ThesisException("Unknown thesis degree level: " + degreeString);
+    }
+    Thesis parsed(json["id"].toString(),
+                  json["title"].toString(),
+                  json["author"].toString(),
+                  json["publicationYear"].toInt());
+    parsed.setSupervisor(json["supervisor"].toString());
+    parsed.setUniversity(json["university"].toString());
+    parsed.setDepartment(json["department"].toString());
+    parsed.setDegreeLevel(stringToDegreeLevel(degreeString));
+    parsed.setKeywords(json["keywords"].toString());
+    parsed.setStatus(stringToStatus(statusString));
+    parsed.m_dateAdded = QDateTime::fromString(json["dateAdded"].toString(), Qt::ISODate);
+    if (!parsed.m_dateAdded.isValid()) {
+        throw ThesisException("Thesis dateAdded is invalid");
+    }
+    parsed.setDescription(json["description"].toString());
+    parsed.validateThesisData();
+    *this = parsed;
 }
 QString Thesis::degreeLevelToString(DegreeLevel level) {
     switch (level) {
@@ -115,10 +141,15 @@ Thesis::DegreeLevel Thesis::stringToDegreeLevel(const QString& levelStr) {
     return DegreeLevel::Bachelors; 
 }
 bool Thesis::isValidThesis() const {
-    return !m_supervisor.isEmpty() && !m_university.isEmpty() && !m_department.isEmpty();
+    return !m_supervisor.trimmed().isEmpty() &&
+           !m_university.trimmed().isEmpty() &&
+           !m_department.trimmed().isEmpty();
 }
 void Thesis::initializeThesis() {
     m_degreeLevel = DegreeLevel::Bachelors;
 }
 void Thesis::validateThesisData() const {
+    if (!isValidThesis()) {
+        throw ThesisException("Thesis requires a supervisor, university, and department");
+    }
 }

@@ -2,13 +2,14 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QRegularExpression>
+#include <algorithm>
 Article::Article(const QString& id, const QString& title, const QString& author,
                  int publicationYear, const QString& journal, int volume,
                  int issue, const QString& pageRange, const QString& doi,
                  const QString& researchField)
     : Resource(id, title, author, publicationYear, Category::Article),
-      m_journal(journal), m_volume(volume), m_issue(issue),
-      m_pageRange(pageRange), m_doi(doi), m_researchField(researchField) {
+      m_journal(journal.trimmed()), m_volume(volume), m_issue(issue),
+      m_pageRange(pageRange.trimmed()), m_doi(doi.trimmed()), m_researchField(researchField.trimmed()) {
     validateArticleData();
 }
 QString Article::getDetails() const {
@@ -73,32 +74,59 @@ QJsonObject Article::toJson() const {
     return json;
 }
 void Article::fromJson(const QJsonObject& json) {
-    m_id = json["id"].toString(m_id);
-    setTitle(json["title"].toString());
-    setAuthor(json["author"].toString());
-    setPublicationYear(json["publicationYear"].toInt());
-    setCategory(stringToCategory(json["category"].toString()));
-    setStatus(stringToStatus(json["status"].toString()));
-    m_dateAdded = QDateTime::fromString(json["dateAdded"].toString(), Qt::ISODate);
-    setDescription(json["description"].toString());
-    m_journal = json["journal"].toString();
-    m_volume = json["volume"].toInt();
-    m_issue = json["issue"].toInt();
-    m_pageRange = json["pageRange"].toString();
-    m_doi = json["doi"].toString();
-    m_abstract = json["abstract"].toString();
-    m_researchField = json["researchField"].toString();
-    m_keywords.clear();
-    QJsonArray keywordsArray = json["keywords"].toArray();
-    for (const QJsonValue& value : keywordsArray) {
-        m_keywords.append(value.toString());
+    const QString statusString = json["status"].toString();
+    const QStringList validStatuses = {"Available", "Borrowed", "Reserved", "Maintenance", "Lost"};
+    if (json["type"].toString() != "Article" || json["category"].toString() != "Article") {
+        throw ResourceException("Article JSON has an incompatible type or category");
     }
+    if (!validStatuses.contains(statusString)) {
+        throw ResourceException("Unknown resource status: " + statusString);
+    }
+    const QJsonValue keywordsValue = json["keywords"];
+    if (!keywordsValue.isUndefined() && !keywordsValue.isArray()) {
+        throw ResourceException("Article keywords must be an array");
+    }
+    QStringList keywords;
+    for (const QJsonValue& value : keywordsValue.toArray()) {
+        if (!value.isString() || value.toString().trimmed().isEmpty()) {
+            throw ResourceException("Article keywords must be non-empty strings");
+        }
+        const QString keyword = value.toString().trimmed();
+        const bool duplicate = std::any_of(keywords.cbegin(), keywords.cend(),
+                                           [&keyword](const QString& existing) {
+                                               return existing.compare(keyword, Qt::CaseInsensitive) == 0;
+                                           });
+        if (!duplicate) {
+            keywords.append(keyword);
+        }
+    }
+    Article parsed(json["id"].toString(),
+                   json["title"].toString(),
+                   json["author"].toString(),
+                   json["publicationYear"].toInt(),
+                   json["journal"].toString(),
+                   json["volume"].toInt(),
+                   json["issue"].toInt(),
+                   json["pageRange"].toString(),
+                   json["doi"].toString(),
+                   json["researchField"].toString());
+    parsed.setStatus(stringToStatus(statusString));
+    parsed.m_dateAdded = QDateTime::fromString(json["dateAdded"].toString(), Qt::ISODate);
+    if (!parsed.m_dateAdded.isValid()) {
+        throw ResourceException("Article dateAdded is invalid");
+    }
+    parsed.setDescription(json["description"].toString());
+    parsed.setAbstract(json["abstract"].toString());
+    parsed.setKeywords(keywords);
+    parsed.validateArticleData();
+    *this = std::move(parsed);
 }
 void Article::setJournal(const QString& journal) {
-    if (journal.isEmpty()) {
+    const QString normalizedJournal = journal.trimmed();
+    if (normalizedJournal.isEmpty()) {
         throw ResourceException("Journal name cannot be empty");
     }
-    m_journal = journal;
+    m_journal = normalizedJournal;
 }
 void Article::setVolume(int volume) {
     if (volume < 0) {
@@ -113,30 +141,39 @@ void Article::setIssue(int issue) {
     m_issue = issue;
 }
 void Article::setPageRange(const QString& pageRange) {
-    m_pageRange = pageRange;
+    m_pageRange = pageRange.trimmed();
 }
 void Article::setDoi(const QString& doi) {
-    if (!doi.isEmpty() && !isValidDoi(doi)) {
+    const QString normalizedDoi = doi.trimmed();
+    if (!normalizedDoi.isEmpty() && !isValidDoi(normalizedDoi)) {
         throw ResourceException("Invalid DOI format");
     }
-    m_doi = doi;
+    m_doi = normalizedDoi;
 }
 void Article::setAbstract(const QString& abstract) {
-    m_abstract = abstract;
+    m_abstract = abstract.trimmed();
 }
 void Article::setKeywords(const QStringList& keywords) {
-    m_keywords = keywords;
+    m_keywords.clear();
+    for (const QString& value : keywords) {
+        addKeyword(value);
+    }
 }
 void Article::addKeyword(const QString& keyword) {
-    if (!keyword.isEmpty() && !m_keywords.contains(keyword)) {
-        m_keywords.append(keyword);
+    const QString normalizedKeyword = keyword.trimmed();
+    const bool duplicate = std::any_of(m_keywords.cbegin(), m_keywords.cend(),
+                                       [&normalizedKeyword](const QString& existing) {
+                                           return existing.compare(normalizedKeyword, Qt::CaseInsensitive) == 0;
+                                       });
+    if (!normalizedKeyword.isEmpty() && !duplicate) {
+        m_keywords.append(normalizedKeyword);
     }
 }
 void Article::removeKeyword(const QString& keyword) {
     m_keywords.removeAll(keyword);
 }
 void Article::setResearchField(const QString& researchField) {
-    m_researchField = researchField;
+    m_researchField = researchField.trimmed();
 }
 QString Article::getFormattedDetails() const {
     QString formatted = QString("%1 by %2").arg(getTitle()).arg(getAuthor());
@@ -184,7 +221,7 @@ bool Article::isValidDoi(const QString& doi) const {
     return doiRegex.match(doi).hasMatch();
 }
 void Article::validateArticleData() const {
-    if (m_journal.isEmpty()) {
+    if (m_journal.trimmed().isEmpty()) {
         throw ResourceException("Journal name cannot be empty");
     }
     if (m_volume < 0) {

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ENSIARY
+GenericName=Library Manager
+Comment=Manage library resources, users, loans, and reservations
+Exec=ENSIARY
+Icon=ensiary
+Terminal=false
+Categories=Office;Database;
+StartupNotify=true

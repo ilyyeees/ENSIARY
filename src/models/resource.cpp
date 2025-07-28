@@ -3,15 +3,15 @@
 #include <QJsonDocument>
 Resource::Resource(const QString& id, const QString& title, const QString& author, 
                    int publicationYear, Category category)
-    : m_id(id), m_title(title), m_author(author), m_publicationYear(publicationYear),
+    : m_id(id.trimmed()), m_title(title.trimmed()), m_author(author.trimmed()), m_publicationYear(publicationYear),
       m_category(category), m_status(Status::Available), m_dateAdded(QDateTime::currentDateTime()) {
-    if (id.isEmpty()) {
+    if (id.trimmed().isEmpty()) {
         throw ResourceException("Resource ID cannot be empty");
     }
-    if (title.isEmpty()) {
+    if (title.trimmed().isEmpty()) {
         throw ResourceException("Resource title cannot be empty");
     }
-    if (author.isEmpty()) {
+    if (author.trimmed().isEmpty()) {
         throw ResourceException("Resource author cannot be empty");
     }
     if (publicationYear < 1000 || publicationYear > QDateTime::currentDateTime().date().year()) {
@@ -19,16 +19,18 @@ Resource::Resource(const QString& id, const QString& title, const QString& autho
     }
 }
 void Resource::setTitle(const QString& title) {
-    if (title.isEmpty()) {
+    const QString normalizedTitle = title.trimmed();
+    if (normalizedTitle.isEmpty()) {
         throw ResourceException("Title cannot be empty");
     }
-    m_title = title;
+    m_title = normalizedTitle;
 }
 void Resource::setAuthor(const QString& author) {
-    if (author.isEmpty()) {
+    const QString normalizedAuthor = author.trimmed();
+    if (normalizedAuthor.isEmpty()) {
         throw ResourceException("Author cannot be empty");
     }
-    m_author = author;
+    m_author = normalizedAuthor;
 }
 void Resource::setPublicationYear(int year) {
     int currentYear = QDateTime::currentDateTime().date().year();
@@ -38,9 +40,22 @@ void Resource::setPublicationYear(int year) {
     m_publicationYear = year;
 }
 void Resource::setCategory(Category category) {
+    if (categoryToString(category) != getResourceType()) {
+        throw ResourceException("Resource category must match its concrete type");
+    }
     m_category = category;
 }
 void Resource::setStatus(Status status) {
+    switch (status) {
+        case Status::Available:
+        case Status::Borrowed:
+        case Status::Reserved:
+        case Status::Maintenance:
+        case Status::Lost:
+            break;
+        default:
+            throw ResourceException("Invalid resource status");
+    }
     m_status = status;
 }
 void Resource::setDescription(const QString& description) {

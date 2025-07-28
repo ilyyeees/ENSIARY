@@ -5,6 +5,7 @@
 #include <QJsonObject>
 #include <memory>
 #include <string>
+class LibraryManager;
 class Resource {
 public:
     enum class Category {
@@ -22,6 +23,7 @@ public:
         Lost
     };
 protected:
+    friend class LibraryManager;
     QString m_id;
     QString m_title;
     QString m_author;

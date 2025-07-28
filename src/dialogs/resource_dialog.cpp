@@ -4,11 +4,18 @@
 #include <QMessageBox>
 #include <QDateTime>
 #include <QUuid>
+#include <QIntValidator>
+#include <QRegularExpression>
+#include <QScrollArea>
+#include <QStandardItemModel>
+#include <QUrl>
+#include <utility>
 ResourceDialog::ResourceDialog(Mode mode, QWidget* parent)
     : QDialog(parent), m_mode(mode), m_originalResource(nullptr) {
     setWindowTitle(mode == Mode::Add ? "Add New Resource" : "Edit Resource");
     setModal(true);
-    resize(500, 600);
+    resize(560, 650);
+    setMinimumSize(460, 440);
     setupUI();
     setupConnections();
     setupValidation();
@@ -21,7 +28,8 @@ ResourceDialog::ResourceDialog(Resource* resource, QWidget* parent)
     : QDialog(parent), m_mode(Mode::Edit), m_originalResource(resource) {
     setWindowTitle("Edit Resource");
     setModal(true);
-    resize(500, 600);
+    resize(560, 650);
+    setMinimumSize(460, 440);
     setupUI();
     setupConnections();
     setupValidation();
@@ -30,83 +38,6 @@ ResourceDialog::ResourceDialog(Resource* resource, QWidget* parent)
     }
 }
 void ResourceDialog::setupUI() {
-    QString styleSheet = R"(
-        QDialog {
-            background-color: #ffffff;
-            color: #1e3a8a;
-        }
-        QGroupBox {
-            font-weight: bold;
-            font-size: 14px;
-            color: #1e3a8a;
-            border: 2px solid #2563eb;
-            border-radius: 8px;
-            margin-top: 10px;
-            padding-top: 10px;
-            background-color: #fefefe;
-        }
-        QGroupBox::title {
-            subcontrol-origin: margin;
-            left: 10px;
-            padding: 0 10px 0 10px;
-            color: #1e3a8a;
-            background-color: #fed7aa;
-            border-radius: 4px;
-        }
-        QLabel {
-            color: #1e3a8a;
-            font-size: 12px;
-            font-weight: bold;
-        }
-        QLineEdit, QSpinBox, QDateEdit, QComboBox, QTextEdit {
-            background-color: #ffffff;
-            border: 2px solid #d1d5db;
-            border-radius: 4px;
-            padding: 8px;
-            font-size: 12px;
-            color: #1e3a8a;
-        }
-        QLineEdit:focus, QSpinBox:focus, QDateEdit:focus, QComboBox:focus, QTextEdit:focus {
-            border-color: #f97316;
-            outline: none;
-        }
-        QPushButton {
-            background-color: #f97316;
-            color: #ffffff;
-            border: none;
-            padding: 10px 20px;
-            border-radius: 6px;
-            font-weight: bold;
-            font-size: 12px;
-            min-height: 30px;
-            min-width: 80px;
-        }
-        QPushButton:hover {
-            background-color: #ea580c;
-        }
-        QPushButton:pressed {
-            background-color: #c2410c;
-        }
-        QPushButton:disabled {
-            background-color: #9ca3af;
-            color: #6b7280;
-        }
-        QCheckBox {
-            color: #1e3a8a;
-            font-weight: bold;
-        }
-        QCheckBox::indicator {
-            width: 18px;
-            height: 18px;
-            border: 2px solid #2563eb;
-            border-radius: 3px;
-        }
-        QCheckBox::indicator:checked {
-            background-color: #f97316;
-            border-color: #f97316;
-        }
-    )";
-    this->setStyleSheet(styleSheet);
     m_mainLayout = new QVBoxLayout(this);
     m_formLayout = new QFormLayout();
     m_typeComboBox = new QComboBox();
@@ -114,9 +45,14 @@ void ResourceDialog::setupUI() {
     m_typeComboBox->addItem("Article", "Article");
     m_typeComboBox->addItem("Thesis", "Thesis");
     m_typeComboBox->addItem("Digital Content", "Digital Content");
+    m_typeComboBox->setEnabled(m_mode == Mode::Add);
+    if (m_mode == Mode::Edit) {
+        m_typeComboBox->setToolTip("Resource type cannot be changed after creation.");
+    }
     m_formLayout->addRow("Resource Type:", m_typeComboBox);
     m_idEdit = new QLineEdit();
-    m_idEdit->setReadOnly(m_mode == Mode::Edit);
+    m_idEdit->setReadOnly(true);
+    m_idEdit->setToolTip("Generated stable identifier");
     m_formLayout->addRow("ID:", m_idEdit);
     m_titleEdit = new QLineEdit();
     m_titleEdit->setPlaceholderText("Enter resource title...");
@@ -134,6 +70,8 @@ void ResourceDialog::setupUI() {
     m_categoryComboBox->addItem("Thesis", static_cast<int>(Resource::Category::Thesis));
     m_categoryComboBox->addItem("Digital Content", static_cast<int>(Resource::Category::DigitalContent));
     m_categoryComboBox->addItem("Other", static_cast<int>(Resource::Category::Other));
+    m_categoryComboBox->setEnabled(false);
+    m_categoryComboBox->setToolTip("Category is determined by resource type.");
     m_formLayout->addRow("Category:", m_categoryComboBox);
     m_statusComboBox = new QComboBox();
     m_statusComboBox->addItem("Available", static_cast<int>(Resource::Status::Available));
@@ -141,6 +79,25 @@ void ResourceDialog::setupUI() {
     m_statusComboBox->addItem("Reserved", static_cast<int>(Resource::Status::Reserved));
     m_statusComboBox->addItem("Maintenance", static_cast<int>(Resource::Status::Maintenance));
     m_statusComboBox->addItem("Lost", static_cast<int>(Resource::Status::Lost));
+    if (auto* statusModel = qobject_cast<QStandardItemModel*>(m_statusComboBox->model())) {
+        for (Resource::Status managedStatus :
+             {Resource::Status::Borrowed, Resource::Status::Reserved}) {
+            const int index = m_statusComboBox->findData(static_cast<int>(managedStatus));
+            if (QStandardItem* item = statusModel->item(index)) {
+                item->setEnabled(false);
+            }
+        }
+    }
+    const bool hasManagedCirculationStatus = m_originalResource &&
+        (m_originalResource->getStatus() == Resource::Status::Borrowed ||
+         m_originalResource->getStatus() == Resource::Status::Reserved);
+    m_statusComboBox->setEnabled(m_mode == Mode::Edit && !hasManagedCirculationStatus);
+    m_statusComboBox->setToolTip(
+        hasManagedCirculationStatus
+            ? "Return or fulfill the active circulation record before changing status."
+            : (m_mode == Mode::Add
+                   ? "New resources start as Available."
+                   : "Borrowed and Reserved statuses are managed by circulation actions."));
     m_formLayout->addRow("Status:", m_statusComboBox);
     m_descriptionEdit = new QTextEdit();
     m_descriptionEdit->setMaximumHeight(80);
@@ -172,9 +129,11 @@ void ResourceDialog::setupUI() {
     articleLayout->addRow("Journal:", m_journalEdit);
     m_volumeEdit = new QLineEdit();
     m_volumeEdit->setPlaceholderText("Enter volume...");
+    m_volumeEdit->setValidator(new QIntValidator(0, 99999, m_volumeEdit));
     articleLayout->addRow("Volume:", m_volumeEdit);
     m_issueEdit = new QLineEdit();
     m_issueEdit->setPlaceholderText("Enter issue...");
+    m_issueEdit->setValidator(new QIntValidator(0, 99999, m_issueEdit));
     articleLayout->addRow("Issue:", m_issueEdit);
     m_pageRangeEdit = new QLineEdit();
     m_pageRangeEdit->setPlaceholderText("e.g., 123-145");
@@ -240,11 +199,19 @@ void ResourceDialog::setupUI() {
     m_systemRequirementsEdit = new QLineEdit();
     m_systemRequirementsEdit->setPlaceholderText("Enter system requirements...");
     digitalLayout->addRow("System Requirements:", m_systemRequirementsEdit);
-    m_mainLayout->addLayout(m_formLayout);
-    m_mainLayout->addWidget(m_bookGroup);
-    m_mainLayout->addWidget(m_articleGroup);
-    m_mainLayout->addWidget(m_thesisGroup);
-    m_mainLayout->addWidget(m_digitalGroup);
+    QWidget* formContent = new QWidget();
+    QVBoxLayout* formContentLayout = new QVBoxLayout(formContent);
+    formContentLayout->addLayout(m_formLayout);
+    formContentLayout->addWidget(m_bookGroup);
+    formContentLayout->addWidget(m_articleGroup);
+    formContentLayout->addWidget(m_thesisGroup);
+    formContentLayout->addWidget(m_digitalGroup);
+    formContentLayout->addStretch();
+    QScrollArea* scrollArea = new QScrollArea();
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setWidget(formContent);
+    m_mainLayout->addWidget(scrollArea);
     m_buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     m_mainLayout->addWidget(m_buttonBox);
     updateFieldVisibility();
@@ -256,8 +223,7 @@ void ResourceDialog::setupConnections() {
     connect(m_buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
 }
 void ResourceDialog::setupValidation() {
-    QString requiredStyle = "QLineEdit { border: 2px solid #ff6b6b; }";
-    QString normalStyle = "QLineEdit { border: 1px solid #ccc; }";
+    const QString normalStyle = "QLineEdit { border: 1px solid #ccc; }";
     connect(m_titleEdit, &QLineEdit::textChanged, [this, normalStyle](const QString& text) {
         if (!text.isEmpty()) {
             m_titleEdit->setStyleSheet(normalStyle);
@@ -273,9 +239,17 @@ void ResourceDialog::onResourceTypeChanged() {
     updateFieldVisibility();
     QString type = m_typeComboBox->currentData().toString();
     if (type == "Book") {
-        m_categoryComboBox->setCurrentIndex(0); 
+        m_categoryComboBox->setCurrentIndex(
+            m_categoryComboBox->findData(static_cast<int>(Resource::Category::Book)));
     } else if (type == "Article") {
-        m_categoryComboBox->setCurrentIndex(1); 
+        m_categoryComboBox->setCurrentIndex(
+            m_categoryComboBox->findData(static_cast<int>(Resource::Category::Article)));
+    } else if (type == "Thesis") {
+        m_categoryComboBox->setCurrentIndex(
+            m_categoryComboBox->findData(static_cast<int>(Resource::Category::Thesis)));
+    } else if (type == "Digital Content") {
+        m_categoryComboBox->setCurrentIndex(
+            m_categoryComboBox->findData(static_cast<int>(Resource::Category::DigitalContent)));
     }
 }
 void ResourceDialog::updateFieldVisibility() {
@@ -288,81 +262,111 @@ void ResourceDialog::updateFieldVisibility() {
     m_articleGroup->setVisible(isArticle);
     m_thesisGroup->setVisible(isThesis);
     m_digitalGroup->setVisible(isDigital);
-    if (isBook) {
-        resize(500, 700);
-    } else if (isArticle) {
-        resize(500, 650);
-    } else if (isThesis) {
-        resize(500, 650);
-    } else if (isDigital) {
-        resize(500, 750);
-    } else {
-        resize(500, 450);
-    }
 }
 void ResourceDialog::onAccepted() {
     validateAndAccept();
 }
 void ResourceDialog::validateAndAccept() {
-    if (validateInput()) {
+    if (!validateInput()) {
+        return;
+    }
+    try {
+        const QString type = m_typeComboBox->currentData().toString();
+        if (type == "Book") {
+            m_resultResource = createBook();
+        } else if (type == "Article") {
+            m_resultResource = createArticle();
+        } else if (type == "Thesis") {
+            m_resultResource = createThesis();
+        } else if (type == "Digital Content") {
+            m_resultResource = createDigitalContent();
+        }
+        if (!m_resultResource) {
+            showValidationError("Select a supported resource type.");
+            return;
+        }
         accept();
+    } catch (const std::exception& e) {
+        showValidationError(QString("Please correct the resource details: %1").arg(e.what()));
     }
 }
 bool ResourceDialog::validateInput() {
-    QString requiredStyle = "QLineEdit { border: 2px solid #ff6b6b; }";
-    bool isValid = true;
+    const QString requiredStyle = "QLineEdit { border: 2px solid #b91c1c; }";
+    QStringList errors;
+    QWidget* firstInvalid = nullptr;
+    const QList<QLineEdit*> fields = {
+        m_idEdit, m_titleEdit, m_authorEdit, m_isbnEdit, m_publisherEdit,
+        m_journalEdit, m_volumeEdit, m_issueEdit, m_pageRangeEdit, m_doiEdit,
+        m_supervisorEdit, m_universityEdit, m_departmentEdit, m_keywordsEdit,
+        m_fileFormatEdit, m_fileSizeEdit, m_urlEdit, m_platformEdit,
+        m_systemRequirementsEdit
+    };
+    for (QLineEdit* field : fields) {
+        field->setStyleSheet(QString());
+    }
+    const auto invalidate = [&](QLineEdit* field, const QString& message) {
+        field->setStyleSheet(requiredStyle);
+        errors.append(message);
+        if (!firstInvalid) firstInvalid = field;
+    };
+
     if (m_titleEdit->text().trimmed().isEmpty()) {
-        m_titleEdit->setStyleSheet(requiredStyle);
-        showValidationError("Title is required.");
-        isValid = false;
+        invalidate(m_titleEdit, "Title is required.");
     }
     if (m_authorEdit->text().trimmed().isEmpty()) {
-        m_authorEdit->setStyleSheet(requiredStyle);
-        showValidationError("Author is required.");
-        isValid = false;
+        invalidate(m_authorEdit, "Author is required.");
     }
     if (m_idEdit->text().trimmed().isEmpty()) {
-        m_idEdit->setStyleSheet(requiredStyle);
-        showValidationError("ID is required.");
-        isValid = false;
+        invalidate(m_idEdit, "ID is required.");
     }
     QString type = m_typeComboBox->currentData().toString();
     if (type == "Book") {
-        if (m_isbnEdit->text().trimmed().isEmpty()) {
-            m_isbnEdit->setStyleSheet(requiredStyle);
-            showValidationError("ISBN is required for books.");
-            isValid = false;
+        QString isbn = m_isbnEdit->text().trimmed();
+        QString normalizedIsbn = isbn;
+        normalizedIsbn.remove('-').remove(' ');
+        const QRegularExpression isbnPattern(R"(^\d{9}[\dXx]$|^\d{13}$)");
+        if (isbn.isEmpty()) {
+            invalidate(m_isbnEdit, "ISBN is required for books.");
+        } else if (!isbnPattern.match(normalizedIsbn).hasMatch()) {
+            invalidate(m_isbnEdit, "ISBN must contain 10 or 13 valid characters.");
         }
         if (m_publisherEdit->text().trimmed().isEmpty()) {
-            m_publisherEdit->setStyleSheet(requiredStyle);
-            showValidationError("Publisher is required for books.");
-            isValid = false;
+            invalidate(m_publisherEdit, "Publisher is required for books.");
         }
     } else if (type == "Article") {
         if (m_journalEdit->text().trimmed().isEmpty()) {
-            m_journalEdit->setStyleSheet(requiredStyle);
-            showValidationError("Journal name is required for articles.");
-            isValid = false;
+            invalidate(m_journalEdit, "Journal name is required for articles.");
         }
     } else if (type == "Thesis") {
         if (m_supervisorEdit->text().trimmed().isEmpty()) {
-            m_supervisorEdit->setStyleSheet(requiredStyle);
-            showValidationError("Supervisor is required for thesis.");
-            isValid = false;
+            invalidate(m_supervisorEdit, "Supervisor is required for a thesis.");
         }
         if (m_universityEdit->text().trimmed().isEmpty()) {
-            m_universityEdit->setStyleSheet(requiredStyle);
-            showValidationError("University is required for thesis.");
-            isValid = false;
+            invalidate(m_universityEdit, "University is required for a thesis.");
+        }
+        if (m_departmentEdit->text().trimmed().isEmpty()) {
+            invalidate(m_departmentEdit, "Department is required for a thesis.");
         }
     } else if (type == "Digital Content") {
         if (m_fileFormatEdit->text().trimmed().isEmpty()) {
-            m_fileFormatEdit->setStyleSheet(requiredStyle);
-            showValidationError("File format is required for digital content.");
-            isValid = false;
+            invalidate(m_fileFormatEdit, "File format is required for digital content.");
+        }
+        const auto accessType = static_cast<DigitalContent::AccessType>(
+            m_accessTypeComboBox->currentData().toInt());
+        const QString urlText = m_urlEdit->text().trimmed();
+        if (accessType != DigitalContent::AccessType::Download) {
+            const QUrl url(urlText);
+            if (urlText.isEmpty() || !url.isValid() || url.scheme().isEmpty()) {
+                invalidate(m_urlEdit, "A complete URL is required for online or streaming content.");
+            }
         }
     }
-    return isValid;
+    if (!errors.isEmpty()) {
+        showValidationError(errors.join("\n"));
+        if (firstInvalid) firstInvalid->setFocus();
+        return false;
+    }
+    return true;
 }
 void ResourceDialog::showValidationError(const QString& message) {
     QMessageBox::warning(this, "Validation Error", message);
@@ -401,7 +405,9 @@ void ResourceDialog::populateFields(Resource* resource) {
         m_supervisorEdit->setText(thesis->getSupervisor());
         m_universityEdit->setText(thesis->getUniversity());
         m_departmentEdit->setText(thesis->getDepartment());
-        int degreeLevelIndex = m_degreeLevelComboBox->findData(static_cast<int>(thesis->getDegreeLevel()));        if (degreeLevelIndex >= 0) {
+        int degreeLevelIndex =
+            m_degreeLevelComboBox->findData(static_cast<int>(thesis->getDegreeLevel()));
+        if (degreeLevelIndex >= 0) {
             m_degreeLevelComboBox->setCurrentIndex(degreeLevelIndex);
         }
         m_keywordsEdit->setText(thesis->getKeywords());
@@ -415,23 +421,7 @@ void ResourceDialog::populateFields(Resource* resource) {
         if (accessTypeIndex >= 0) {
             m_accessTypeComboBox->setCurrentIndex(accessTypeIndex);
         }
-          m_fileFormatEdit->setText(digital->getFileFormat());
-        m_fileSizeEdit->setText(digital->getFileSize());
-        m_urlEdit->setText(digital->getUrl().toString());
-        m_platformEdit->setText(digital->getPlatform());
-        m_authenticationCheckBox->setChecked(digital->requiresAuthentication());
-        m_simultaneousUsersSpinBox->setValue(digital->getSimultaneousUsers());
-        m_systemRequirementsEdit->setText(digital->getSystemRequirements());
-    }else if (Thesis* thesis = dynamic_cast<Thesis*>(resource)) {
-        m_typeComboBox->setCurrentText("Thesis");
-        m_supervisorEdit->setText(thesis->getSupervisor());
-        m_universityEdit->setText(thesis->getUniversity());        m_departmentEdit->setText(thesis->getDepartment());
-        m_degreeLevelComboBox->setCurrentIndex(static_cast<int>(thesis->getDegreeLevel()));
-        m_keywordsEdit->setText(thesis->getKeywords());
-    } else if (DigitalContent* digital = dynamic_cast<DigitalContent*>(resource)) {
-        m_typeComboBox->setCurrentText("Digital Content");
-        m_contentTypeComboBox->setCurrentIndex(static_cast<int>(digital->getContentType()));
-        m_accessTypeComboBox->setCurrentIndex(static_cast<int>(digital->getAccessType()));        m_fileFormatEdit->setText(digital->getFileFormat());
+        m_fileFormatEdit->setText(digital->getFileFormat());
         m_fileSizeEdit->setText(digital->getFileSize());
         m_urlEdit->setText(digital->getUrl().toString());
         m_platformEdit->setText(digital->getPlatform());
@@ -454,7 +444,7 @@ std::unique_ptr<Resource> ResourceDialog::getResource() const {
             m_resultResource = createDigitalContent();
         }
     }
-    return std::move(m_resultResource);
+    return std::exchange(m_resultResource, std::unique_ptr<Resource>());
 }
 std::unique_ptr<Resource> ResourceDialog::createBook() const {
     auto book = std::make_unique<Book>(
@@ -471,7 +461,7 @@ std::unique_ptr<Resource> ResourceDialog::createBook() const {
     book->setCategory(static_cast<Resource::Category>(m_categoryComboBox->currentData().toInt()));
     book->setStatus(static_cast<Resource::Status>(m_statusComboBox->currentData().toInt()));
     book->setDescription(m_descriptionEdit->toPlainText().trimmed());
-    return std::move(book);
+    return book;
 }
 std::unique_ptr<Resource> ResourceDialog::createArticle() const {
     auto article = std::make_unique<Article>(
@@ -488,7 +478,7 @@ std::unique_ptr<Resource> ResourceDialog::createArticle() const {
     article->setCategory(static_cast<Resource::Category>(m_categoryComboBox->currentData().toInt()));
     article->setStatus(static_cast<Resource::Status>(m_statusComboBox->currentData().toInt()));
     article->setDescription(m_descriptionEdit->toPlainText().trimmed());
-    return std::move(article);
+    return article;
 }
 std::unique_ptr<Resource> ResourceDialog::createThesis() const {    auto thesis = std::make_unique<Thesis>(
         m_idEdit->text().trimmed(),
@@ -507,7 +497,7 @@ std::unique_ptr<Resource> ResourceDialog::createThesis() const {    auto thesis 
     thesis->setCategory(static_cast<Resource::Category>(m_categoryComboBox->currentData().toInt()));
     thesis->setStatus(static_cast<Resource::Status>(m_statusComboBox->currentData().toInt()));
     thesis->setDescription(m_descriptionEdit->toPlainText().trimmed());
-    return std::move(thesis);
+    return thesis;
 }
 std::unique_ptr<Resource> ResourceDialog::createDigitalContent() const {    auto digital = std::make_unique<DigitalContent>(
         m_idEdit->text().trimmed(),
@@ -527,5 +517,5 @@ std::unique_ptr<Resource> ResourceDialog::createDigitalContent() const {    auto
     digital->setCategory(static_cast<Resource::Category>(m_categoryComboBox->currentData().toInt()));
     digital->setStatus(static_cast<Resource::Status>(m_statusComboBox->currentData().toInt()));
     digital->setDescription(m_descriptionEdit->toPlainText().trimmed());
-    return std::move(digital);
+    return digital;
 }

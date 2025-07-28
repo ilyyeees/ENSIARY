@@ -36,8 +36,9 @@ public:
     QString getNotes() const { return m_notes; }
     void setStatus(Status status);
     void setNotes(const QString& notes);
+    void setResourceTitle(const QString& resourceTitle);
     void setExpirationDate(const QDateTime& expirationDate);
-    bool isActive() const { return m_status == Status::Active; }
+    bool isActive() const;
     bool isExpired() const;
     bool canBeFulfilled() const;
     void fulfillReservation();
@@ -52,6 +53,8 @@ public:
     static Status stringToStatus(const QString& statusStr);
     bool operator==(const Reservation& other) const;
     bool operator<(const Reservation& other) const; 
+private:
+    void validateReservationData() const;
 };
 class ReservationException : public std::exception {
 private:

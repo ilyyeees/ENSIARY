@@ -5,7 +5,14 @@
 #include <QMessageBox>
 #include <QLocale>
 #include <QTranslator>
+#include <QLockFile>
 #include "mainwindow.h"
+#ifndef APP_NAME
+#define APP_NAME "ENSIARY"
+#endif
+#ifndef APP_VERSION
+#define APP_VERSION "1.0.0"
+#endif
 bool setupApplicationDirectories() {
     QDir appDir;
     QString dataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
@@ -20,25 +27,25 @@ bool setupApplicationDirectories() {
     return true;
 }
 void configureApplicationStyle(QApplication& app) {
-    app.setApplicationName("ENSIARY");
-    app.setApplicationVersion("1.0.0");
-    app.setApplicationDisplayName("ENSIARY - Library Management System");
+    app.setApplicationName(APP_NAME);
+    app.setApplicationVersion(APP_VERSION);
+    app.setApplicationDisplayName(QStringLiteral(APP_NAME) + " - Library Management System");
     app.setOrganizationName("ENSIARY Development Team");
     app.setOrganizationDomain("ensiary.edu");
     app.setStyle(QStyleFactory::create("Fusion"));
     QPalette lightPalette;
-    lightPalette.setColor(QPalette::Window, QColor(255, 255, 255));
-    lightPalette.setColor(QPalette::WindowText, QColor(30, 58, 138)); 
+    lightPalette.setColor(QPalette::Window, QColor(241, 245, 249));
+    lightPalette.setColor(QPalette::WindowText, QColor(15, 23, 42));
     lightPalette.setColor(QPalette::Base, QColor(255, 255, 255));
-    lightPalette.setColor(QPalette::AlternateBase, QColor(254, 243, 199)); 
+    lightPalette.setColor(QPalette::AlternateBase, QColor(248, 250, 252));
     lightPalette.setColor(QPalette::ToolTipBase, QColor(255, 255, 255));
-    lightPalette.setColor(QPalette::ToolTipText, QColor(30, 58, 138));
-    lightPalette.setColor(QPalette::Text, QColor(30, 58, 138)); 
-    lightPalette.setColor(QPalette::Button, QColor(249, 115, 22)); 
+    lightPalette.setColor(QPalette::ToolTipText, QColor(15, 23, 42));
+    lightPalette.setColor(QPalette::Text, QColor(15, 23, 42));
+    lightPalette.setColor(QPalette::Button, QColor(15, 118, 110));
     lightPalette.setColor(QPalette::ButtonText, QColor(255, 255, 255));
     lightPalette.setColor(QPalette::BrightText, Qt::red);
-    lightPalette.setColor(QPalette::Link, QColor(249, 115, 22));
-    lightPalette.setColor(QPalette::Highlight, QColor(249, 115, 22));
+    lightPalette.setColor(QPalette::Link, QColor(15, 118, 110));
+    lightPalette.setColor(QPalette::Highlight, QColor(15, 118, 110));
     lightPalette.setColor(QPalette::HighlightedText, QColor(255, 255, 255));
     app.setPalette(lightPalette);
 }
@@ -49,6 +56,16 @@ int main(int argc, char *argv[])
     configureApplicationStyle(app);
     if (!setupApplicationDirectories()) {
         return -1;
+    }
+    const QString appDataPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QLockFile instanceLock(QDir(appDataPath).filePath("ENSIARY.instance.lock"));
+    instanceLock.setStaleLockTime(30000);
+    if (!instanceLock.tryLock(100)) {
+        QMessageBox::warning(nullptr,
+                             "ENSIARY - Already Running",
+                             "Another ENSIARY instance is already using this data directory.\n\n"
+                             "Close the other instance before starting ENSIARY again.");
+        return 0;
     }
     QTranslator translator;
     const QStringList uiLanguages = QLocale::system().uiLanguages();

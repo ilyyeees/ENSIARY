@@ -9,6 +9,7 @@ private:
     int m_pageCount;
     QString m_language;
     QString m_genre;
+    QString m_edition;
     bool m_isHardcover;
 public:
     Book(const QString& id, const QString& title, const QString& author,
@@ -25,14 +26,14 @@ public:
     int getPages() const { return m_pageCount; } 
     QString getLanguage() const { return m_language; }
     QString getGenre() const { return m_genre; }
-    QString getEdition() const { return m_genre; } 
+    QString getEdition() const { return m_edition; }
     bool isHardcover() const { return m_isHardcover; }    
     void setIsbn(const QString& isbn);
     void setPublisher(const QString& publisher);
     void setPageCount(int pageCount);
     void setLanguage(const QString& language);
     void setGenre(const QString& genre);
-    void setEdition(const QString& edition) { setGenre(edition); } 
+    void setEdition(const QString& edition) { m_edition = edition.trimmed(); }
     void setHardcover(bool isHardcover);
     QString getFormattedDetails() const;
     bool isValidIsbn(const QString& isbn) const;

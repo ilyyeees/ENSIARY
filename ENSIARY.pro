@@ -1,5 +1,6 @@
 QT += core widgets
-CONFIG += c++20
+# Qt 5 qmake uses c++2a for C++20.
+CONFIG += c++2a warn_on
 TARGET = ENSIARY
 TEMPLATE = app
 DEFINES += QT_DEPRECATED_WARNINGS
@@ -37,27 +38,24 @@ HEADERS += \
     src/dialogs/user_dialog.h \
     src/dialogs/user_loans_dialog.h \
     src/dialogs/reservation_management_dialog.h
-FORMS += \
-    src/mainwindow.ui
-qnx: target.path = /tmp/$${TARGET}/bin
-else: unix:!android: target.path = /opt/$${TARGET}/bin
-!isEmpty(target.path): INSTALLS += target
 # Include paths
 INCLUDEPATH += src/models src/services src/dialogs
-QMAKE_CXXFLAGS += -std=c++20
 VERSION = 1.0.0
-TARGET = ENSIARY
 DEFINES += APP_NAME=\\\"ENSIARY\\\"
 DEFINES += APP_VERSION=\\\"1.0.0\\\"
 RESOURCES += resources/resources.qrc
-unix:!macx {
+qnx {
+    target.path = /tmp/$${TARGET}/bin
+    INSTALLS += target
+}
+unix:!android:!macx:!qnx {
     isEmpty(PREFIX) {
         PREFIX = /usr/local
     }
     target.path = $$PREFIX/bin
     shortcutfiles.files = resources/ENSIARY.desktop
     shortcutfiles.path = $$PREFIX/share/applications/
-    pixmapfiles.files = resources/icon.png
+    pixmapfiles.files = resources/ensiary.png
     pixmapfiles.path = $$PREFIX/share/pixmaps/
     INSTALLS += shortcutfiles
     INSTALLS += pixmapfiles

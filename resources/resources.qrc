@@ -1,6 +1,6 @@
 <!DOCTYPE RCC>
 <RCC version="1.0">
     <qresource prefix="/">
-        <file alias="icon.png">icon.png</file>
+        <file alias="icon.png">ensiary.png</file>
     </qresource>
 </RCC>

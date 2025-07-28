@@ -27,6 +27,7 @@ public:
     explicit LibraryManager(QObject* parent = nullptr);
     ~LibraryManager() = default;    
     void addResource(std::unique_ptr<Resource> resource);
+    bool updateResource(std::unique_ptr<Resource> resource);
     bool removeResource(const QString& resourceId);
     Resource* findResourceById(const QString& resourceId);
     const Resource* findResourceById(const QString& resourceId) const;
@@ -37,6 +38,7 @@ public:
     std::vector<Resource*> filterResourcesByStatus(Resource::Status status);
     std::vector<Resource*> getAvailableResources();
     void addUser(std::unique_ptr<User> user);
+    bool updateUser(const User& user);
     bool removeUser(const QString& userId);
     User* findUserById(const QString& userId);    const User* findUserById(const QString& userId) const;
     User* findUserByEmail(const QString& email);
@@ -80,13 +82,24 @@ public:
     void addLoanHistory(std::unique_ptr<Loan> loan);
     void addActiveReservation(std::unique_ptr<Reservation> reservation);
     void addReservationHistory(std::unique_ptr<Reservation> reservation);
-    void setLibraryName(const QString& name) { m_libraryName = name; }
+    void replaceAllData(
+        std::vector<std::unique_ptr<Resource>> resources,
+        std::vector<std::unique_ptr<User>> users,
+        std::vector<std::unique_ptr<Loan>> activeLoans,
+        std::vector<std::unique_ptr<Loan>> loanHistory,
+        std::vector<std::unique_ptr<Reservation>> activeReservations,
+        std::vector<std::unique_ptr<Reservation>> reservationHistory,
+        const QString& libraryName,
+        const QString& operatingHours,
+        std::vector<QString> upcomingEvents,
+        int defaultLoanPeriodDays);
+    void setLibraryName(const QString& name);
     QString getLibraryName() const { return m_libraryName; }
-    void setOperatingHours(const QString& hours) { m_operatingHours = hours; }
+    void setOperatingHours(const QString& hours);
     QString getOperatingHours() const { return m_operatingHours; }    void addUpcomingEvent(const QString& event);
     void removeUpcomingEvent(const QString& event);
     std::vector<QString> getUpcomingEvents() const { return m_upcomingEvents; }
-    void setDefaultLoanPeriod(int days) { m_defaultLoanPeriodDays = days; }
+    void setDefaultLoanPeriod(int days);
     int getDefaultLoanPeriod() const { return m_defaultLoanPeriodDays; }
     bool isValidResourceId(const QString& resourceId) const;
     bool isValidUserId(const QString& userId) const;
@@ -115,14 +128,23 @@ private:
     std::vector<std::unique_ptr<Resource>>::iterator findResourceIterator(const QString& resourceId);
     std::vector<std::unique_ptr<User>>::iterator findUserIterator(const QString& userId);
     std::vector<std::unique_ptr<Loan>>::iterator findLoanIterator(const QString& loanId);
+    std::vector<std::unique_ptr<Reservation>>::iterator findReservationIterator(const QString& reservationId);
     bool matchesSearchQuery(const Resource& resource, const QString& query) const;
     bool matchesSearchQuery(const User& user, const QString& query) const;
     QDateTime calculateDueDate(int loanPeriodDays = 0) const;
     void processLoanReturn(Loan& loan);
     void moveLoanToHistory(const QString& loanId);
+    void moveReservationToHistory(const QString& reservationId, Reservation::Status status);
+    void synchronizeUserLoan(const Loan& loan);
+    void rebuildUserLoanCaches();
+    bool hasActiveLoanForResource(const QString& resourceId) const;
+    bool hasAnyRelationshipForResource(const QString& resourceId) const;
+    bool hasAnyRelationshipForUser(const QString& userId) const;
+    Reservation* getHeadReservation(const QString& resourceId);
     void validateResourceData(const Resource& resource) const;
     void validateUserData(const User& user) const;
     void validateLoanData(const Loan& loan) const;
+    void validateReservationData(const Reservation& reservation) const;
 };
 class LibraryManagerException : public std::exception {
 private:

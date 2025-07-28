@@ -1,20 +1,57 @@
 #include "reservation.h"
 #include <QUuid>
+#include <QStringList>
 Reservation::Reservation(const QString& userId, const QString& resourceId, 
                         const QString& resourceTitle, int expirationDays)
-    : m_userId(userId), m_resourceId(resourceId), m_resourceTitle(resourceTitle),
-      m_status(Status::Active), m_reservationDate(QDateTime::currentDateTime()) {
+    : m_userId(userId.trimmed()), m_resourceId(resourceId.trimmed()), m_resourceTitle(resourceTitle.trimmed()),
+      m_reservationDate(QDateTime::currentDateTime()), m_status(Status::Active) {
+    if (expirationDays <= 0) {
+        throw ReservationException("Reservation duration must be greater than zero days");
+    }
     m_reservationId = generateReservationId();
     m_expirationDate = m_reservationDate.addDays(expirationDays);
+    validateReservationData();
 }
 void Reservation::setStatus(Status status) {
+    switch (status) {
+        case Status::Active:
+        case Status::Fulfilled:
+        case Status::Expired:
+        case Status::Cancelled:
+            break;
+        default:
+            throw ReservationException("Invalid reservation status");
+    }
+    if (status == m_status) {
+        return;
+    }
+    if (m_status != Status::Active || status == Status::Active) {
+        throw ReservationException(QString("Invalid reservation status transition from %1 to %2")
+                                       .arg(statusToString(m_status), statusToString(status)));
+    }
     m_status = status;
 }
 void Reservation::setNotes(const QString& notes) {
-    m_notes = notes;
+    m_notes = notes.trimmed();
+}
+void Reservation::setResourceTitle(const QString& resourceTitle) {
+    const QString normalizedTitle = resourceTitle.trimmed();
+    if (normalizedTitle.isEmpty()) {
+        throw ReservationException("Resource title cannot be empty");
+    }
+    m_resourceTitle = normalizedTitle;
 }
 void Reservation::setExpirationDate(const QDateTime& expirationDate) {
+    if (!expirationDate.isValid() || expirationDate <= m_reservationDate) {
+        throw ReservationException("Expiration date must be after the reservation date");
+    }
+    if (m_status != Status::Active || isExpired()) {
+        throw ReservationException("Only active, unexpired reservations can be rescheduled");
+    }
     m_expirationDate = expirationDate;
+}
+bool Reservation::isActive() const {
+    return m_status == Status::Active;
 }
 bool Reservation::isExpired() const {
     return QDateTime::currentDateTime() > m_expirationDate && m_status == Status::Active;
@@ -29,16 +66,23 @@ void Reservation::fulfillReservation() {
     m_status = Status::Fulfilled;
 }
 void Reservation::cancelReservation() {
-    if (m_status == Status::Fulfilled) {
-        throw ReservationException("Cannot cancel fulfilled reservation");
+    if (!isActive() || isExpired()) {
+        throw ReservationException("Only an active, unexpired reservation can be cancelled");
     }
     m_status = Status::Cancelled;
 }
 void Reservation::extendReservation(int additionalDays) {
-    if (m_status != Status::Active) {
-        throw ReservationException("Can only extend active reservations");
+    if (additionalDays <= 0) {
+        throw ReservationException("Extension must be greater than zero days");
     }
-    m_expirationDate = m_expirationDate.addDays(additionalDays);
+    if (!isActive() || isExpired()) {
+        throw ReservationException("Can only extend an active, unexpired reservation");
+    }
+    const QDateTime extendedExpiration = m_expirationDate.addDays(additionalDays);
+    if (!extendedExpiration.isValid() || extendedExpiration <= m_expirationDate) {
+        throw ReservationException("Extension would produce an invalid expiration date");
+    }
+    m_expirationDate = extendedExpiration;
 }
 int Reservation::getDaysUntilExpiration() const {
     QDateTime now = QDateTime::currentDateTime();
@@ -77,14 +121,22 @@ QJsonObject Reservation::toJson() const {
     return json;
 }
 void Reservation::fromJson(const QJsonObject& json) {
-    m_reservationId = json["reservationId"].toString();
-    m_userId = json["userId"].toString();
-    m_resourceId = json["resourceId"].toString();
-    m_resourceTitle = json["resourceTitle"].toString();
-    m_reservationDate = QDateTime::fromString(json["reservationDate"].toString(), Qt::ISODate);
-    m_expirationDate = QDateTime::fromString(json["expirationDate"].toString(), Qt::ISODate);
-    m_status = stringToStatus(json["status"].toString());
-    m_notes = json["notes"].toString();
+    const QString statusString = json["status"].toString();
+    const QStringList validStatuses = {"Active", "Fulfilled", "Expired", "Cancelled"};
+    if (!validStatuses.contains(statusString)) {
+        throw ReservationException("Unknown reservation status: " + statusString);
+    }
+    Reservation parsed(json["userId"].toString(),
+                       json["resourceId"].toString(),
+                       json["resourceTitle"].toString(),
+                       1);
+    parsed.m_reservationId = json["reservationId"].toString().trimmed();
+    parsed.m_reservationDate = QDateTime::fromString(json["reservationDate"].toString(), Qt::ISODate);
+    parsed.m_expirationDate = QDateTime::fromString(json["expirationDate"].toString(), Qt::ISODate);
+    parsed.m_status = stringToStatus(statusString);
+    parsed.m_notes = json["notes"].toString().trimmed();
+    parsed.validateReservationData();
+    *this = std::move(parsed);
 }
 QString Reservation::generateReservationId() {
     return "RES_" + QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -110,4 +162,22 @@ bool Reservation::operator==(const Reservation& other) const {
 }
 bool Reservation::operator<(const Reservation& other) const {
     return m_reservationDate < other.m_reservationDate;
+}
+void Reservation::validateReservationData() const {
+    if (m_reservationId.trimmed().isEmpty()) {
+        throw ReservationException("Reservation ID cannot be empty");
+    }
+    if (m_userId.trimmed().isEmpty()) {
+        throw ReservationException("Reservation user ID cannot be empty");
+    }
+    if (m_resourceId.trimmed().isEmpty()) {
+        throw ReservationException("Reservation resource ID cannot be empty");
+    }
+    if (m_resourceTitle.trimmed().isEmpty()) {
+        throw ReservationException("Reservation resource title cannot be empty");
+    }
+    if (!m_reservationDate.isValid() || !m_expirationDate.isValid() ||
+        m_expirationDate <= m_reservationDate) {
+        throw ReservationException("Reservation expiration date must be after its creation date");
+    }
 }

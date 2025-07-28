@@ -3,15 +3,17 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QRegularExpression>
+#include <QSet>
+#include <QStringList>
 #include <algorithm>
 User::User(const QString& userId, const QString& firstName, const QString& lastName,
-           const QString& email, UserType userType)    : m_userId(userId), m_firstName(firstName), m_lastName(lastName),
-      m_email(email), m_userType(userType), m_status(Status::Active),
+           const QString& email, UserType userType)    : m_userId(userId.trimmed()), m_firstName(firstName.trimmed()), m_lastName(lastName.trimmed()),
+      m_email(email.trimmed()), m_userType(userType), m_status(Status::Active),
       m_registrationDate(QDateTime::currentDateTime()),
       m_lastActivity(QDateTime::currentDateTime()), 
       m_year(userType == UserType::Student ? 1 : -1) { 
-    validateUserData();
     setDefaultBorrowLimit();
+    validateUserData();
     updateLastActivity();
 }
 User::User(const User& other)    : m_userId(other.m_userId), m_firstName(other.m_firstName), m_lastName(other.m_lastName),
@@ -51,39 +53,80 @@ User& User::operator=(const User& other) {
     return *this;
 }
 void User::setFirstName(const QString& firstName) {
-    if (firstName.isEmpty()) {
+    const QString normalizedFirstName = firstName.trimmed();
+    if (normalizedFirstName.isEmpty()) {
         throw UserException("First name cannot be empty");
     }
-    m_firstName = firstName;
+    m_firstName = normalizedFirstName;
 }
 void User::setLastName(const QString& lastName) {
-    if (lastName.isEmpty()) {
+    const QString normalizedLastName = lastName.trimmed();
+    if (normalizedLastName.isEmpty()) {
         throw UserException("Last name cannot be empty");
     }
-    m_lastName = lastName;
+    m_lastName = normalizedLastName;
 }
 void User::setEmail(const QString& email) {
-    if (!isValidEmail(email)) {
+    const QString normalizedEmail = email.trimmed();
+    if (!isValidEmail(normalizedEmail)) {
         throw UserException("Invalid email format");
     }
-    m_email = email;
+    m_email = normalizedEmail;
 }
 void User::setPhoneNumber(const QString& phoneNumber) {
-    m_phoneNumber = phoneNumber;
+    m_phoneNumber = phoneNumber.trimmed();
 }
 void User::setAddress(const QString& address) {
-    m_address = address;
+    m_address = address.trimmed();
 }
 void User::setUserType(UserType userType) {
+    switch (userType) {
+        case UserType::Student:
+        case UserType::Teacher:
+        case UserType::Staff:
+        case UserType::Administrator:
+        case UserType::Guest:
+            break;
+        default:
+            throw UserException("Invalid user type");
+    }
+    const UserType previousType = m_userType;
+    const int previousYear = m_year;
+    const int previousLimit = m_maxBorrowLimit;
     m_userType = userType;
+    if (m_userType == UserType::Student) {
+        if (m_year < 1 || m_year > 5) {
+            m_year = 1;
+        }
+    } else {
+        m_year = -1;
+    }
     setDefaultBorrowLimit();
+    if (m_maxBorrowLimit < getCurrentLoanCount()) {
+        m_userType = previousType;
+        m_year = previousYear;
+        m_maxBorrowLimit = previousLimit;
+        throw UserException("User type's default limit is below the current active-loan count");
+    }
 }
 void User::setStatus(Status status) {
+    switch (status) {
+        case Status::Active:
+        case Status::Inactive:
+        case Status::Suspended:
+        case Status::Expired:
+            break;
+        default:
+            throw UserException("Invalid user status");
+    }
     m_status = status;
 }
 void User::setMaxBorrowLimit(int limit) {
     if (limit < 0) {
         throw UserException("Borrow limit cannot be negative");
+    }
+    if (limit < getCurrentLoanCount()) {
+        throw UserException("Borrow limit cannot be below the current active-loan count");
     }
     m_maxBorrowLimit = limit;
 }
@@ -109,6 +152,16 @@ void User::addCurrentLoan(std::unique_ptr<Loan> loan) {
     }
     if (hasMaxLoansReached()) {
         throw UserException("User has reached maximum loan limit");
+    }
+    if (loan->getUserId() != m_userId) {
+        throw UserException("Loan belongs to a different user");
+    }
+    if (!loan->isActive()) {
+        throw UserException("Only active loans can be added to current loans");
+    }
+    const QString loanId = loan->getLoanId();
+    if (findCurrentLoan(loanId) != nullptr || findLoanInHistory(loanId) != nullptr) {
+        throw UserException("Duplicate loan ID: " + loanId);
     }
     m_currentLoans.push_back(std::move(loan));
     updateLastActivity();
@@ -154,7 +207,8 @@ Loan* User::findLoanInHistory(const QString& loanId) {
 }
 bool User::canBorrow() const {
     return m_status == Status::Active && 
-           !hasMaxLoansReached();
+           !hasMaxLoansReached() &&
+           !hasOverdueItems();
 }
 bool User::hasOverdueItems() const {
     return std::any_of(m_currentLoans.begin(), m_currentLoans.end(),
@@ -194,20 +248,44 @@ QJsonObject User::toJson() const {
     return json;
 }
 void User::fromJson(const QJsonObject& json) {
-    m_userId = json["userId"].toString();
-    m_firstName = json["firstName"].toString();
-    m_lastName = json["lastName"].toString();
-    m_email = json["email"].toString();
-    m_phoneNumber = json["phoneNumber"].toString();
-    m_address = json["address"].toString();
-    m_userType = stringToUserType(json["userType"].toString());    m_status = stringToStatus(json["status"].toString());
-    m_registrationDate = QDateTime::fromString(json["registrationDate"].toString(), Qt::ISODate);
-    m_lastActivity = QDateTime::fromString(json["lastActivity"].toString(), Qt::ISODate);    m_maxBorrowLimit = json["maxBorrowLimit"].toInt();
-    m_notes = json["notes"].toString();
-    m_year = json["year"].toInt(-1); 
-    m_currentLoans.clear();
+    const QString userTypeString = json["userType"].toString();
+    const QString statusString = json["status"].toString();
+    const QStringList validUserTypes = {"Student", "Teacher", "Staff", "Administrator", "Guest"};
+    const QStringList validStatuses = {"Active", "Inactive", "Suspended", "Expired"};
+    if (!validUserTypes.contains(userTypeString)) {
+        throw UserException("Unknown user type: " + userTypeString);
+    }
+    if (!validStatuses.contains(statusString)) {
+        throw UserException("Unknown user status: " + statusString);
+    }
+    User parsed(json["userId"].toString(),
+                json["firstName"].toString(),
+                json["lastName"].toString(),
+                json["email"].toString(),
+                stringToUserType(userTypeString));
+    parsed.setPhoneNumber(json["phoneNumber"].toString());
+    parsed.setAddress(json["address"].toString());
+    parsed.m_status = stringToStatus(statusString);
+    parsed.m_registrationDate = QDateTime::fromString(json["registrationDate"].toString(), Qt::ISODate);
+    parsed.m_lastActivity = QDateTime::fromString(json["lastActivity"].toString(), Qt::ISODate);
+    if (json.contains("maxBorrowLimit")) {
+        parsed.setMaxBorrowLimit(json["maxBorrowLimit"].toInt(-1));
+    }
+    parsed.m_notes = json["notes"].toString();
+    if (parsed.m_userType == UserType::Student) {
+        parsed.setYear(json["year"].toInt(1));
+    } else {
+        parsed.m_year = -1;
+    }
+    QSet<QString> loanIds;
+    if (json.contains("currentLoans") && !json["currentLoans"].isArray()) {
+        throw UserException("currentLoans must be a JSON array");
+    }
     QJsonArray currentLoansArray = json["currentLoans"].toArray();
     for (const QJsonValue& value : currentLoansArray) {
+        if (!value.isObject()) {
+            throw UserException("Current-loan entry must be a JSON object");
+        }
         const QJsonObject loanJson = value.toObject();
         auto loan = std::make_unique<Loan>(
             loanJson["loanId"].toString(),
@@ -219,11 +297,23 @@ void User::fromJson(const QJsonObject& json) {
             loanJson["maxRenewals"].toInt(3)
         );
         loan->fromJson(loanJson);
-        m_currentLoans.push_back(std::move(loan));
+        if (loan->getUserId() != parsed.m_userId || !loan->isActive()) {
+            throw UserException("Current loan has invalid ownership or status");
+        }
+        if (loanIds.contains(loan->getLoanId())) {
+            throw UserException("Duplicate embedded loan ID: " + loan->getLoanId());
+        }
+        loanIds.insert(loan->getLoanId());
+        parsed.addCurrentLoan(std::move(loan));
     }
-    m_loanHistory.clear();
+    if (json.contains("loanHistory") && !json["loanHistory"].isArray()) {
+        throw UserException("loanHistory must be a JSON array");
+    }
     QJsonArray loanHistoryArray = json["loanHistory"].toArray();
     for (const QJsonValue& value : loanHistoryArray) {
+        if (!value.isObject()) {
+            throw UserException("Loan-history entry must be a JSON object");
+        }
         const QJsonObject loanJson = value.toObject();
         auto loan = std::make_unique<Loan>(
             loanJson["loanId"].toString(),
@@ -235,8 +325,21 @@ void User::fromJson(const QJsonObject& json) {
             loanJson["maxRenewals"].toInt(3)
         );
         loan->fromJson(loanJson);
-        m_loanHistory.push_back(std::move(loan));
+        if (loan->getUserId() != parsed.m_userId || loan->isActive()) {
+            throw UserException("Historical loan has invalid ownership or status");
+        }
+        if (loanIds.contains(loan->getLoanId())) {
+            throw UserException("Duplicate embedded loan ID: " + loan->getLoanId());
+        }
+        loanIds.insert(loan->getLoanId());
+        parsed.synchronizeLoanHistory(*loan);
     }
+    parsed.validateUserData();
+    if (!parsed.m_registrationDate.isValid() || !parsed.m_lastActivity.isValid() ||
+        parsed.m_lastActivity < parsed.m_registrationDate) {
+        throw UserException("User registration/activity timestamps are invalid");
+    }
+    *this = std::move(parsed);
 }
 QString User::getFormattedInfo() const {
     QString info;
@@ -290,9 +393,11 @@ User::Status User::stringToStatus(const QString& statusStr) {
     return Status::Active; 
 }
 bool User::isValidEmail(const QString& email) {
-    if (email.isEmpty()) return false;
-    QRegularExpression emailRegex("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
-    return emailRegex.match(email).hasMatch();
+    const QString normalizedEmail = email.trimmed();
+    if (normalizedEmail.isEmpty()) return false;
+    const QRegularExpression emailRegex(
+        R"(^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$)");
+    return emailRegex.match(normalizedEmail).hasMatch();
 }
 bool User::operator==(const User& other) const {
     return m_userId == other.m_userId;
@@ -304,17 +409,26 @@ bool User::operator<(const User& other) const {
     return m_firstName < other.m_firstName;
 }
 void User::validateUserData() const {
-    if (m_userId.isEmpty()) {
+    if (m_userId.trimmed().isEmpty()) {
         throw UserException("User ID cannot be empty");
     }
-    if (m_firstName.isEmpty()) {
+    if (m_firstName.trimmed().isEmpty()) {
         throw UserException("First name cannot be empty");
     }
-    if (m_lastName.isEmpty()) {
+    if (m_lastName.trimmed().isEmpty()) {
         throw UserException("Last name cannot be empty");
     }
     if (!isValidEmail(m_email)) {
         throw UserException("Invalid email format");
+    }
+    if (m_maxBorrowLimit < 0 || m_maxBorrowLimit < getCurrentLoanCount()) {
+        throw UserException("Borrow limit is inconsistent with current loans");
+    }
+    if (m_userType == UserType::Student && (m_year < 1 || m_year > 5)) {
+        throw UserException("Student year must be between 1 and 5");
+    }
+    if (m_userType != UserType::Student && m_year != -1) {
+        throw UserException("Only students may have an academic year");
     }
 }
 void User::setDefaultBorrowLimit() {
@@ -336,14 +450,68 @@ void User::setDefaultBorrowLimit() {
     }
 }
 std::unique_ptr<Loan> User::cloneLoan(const Loan& loan) const {
-    auto clonedLoan = std::make_unique<Loan>(
-        loan.getLoanId(), loan.getUserId(), loan.getResourceId(),
-        loan.getResourceTitle(), loan.getBorrowDate(), loan.getDueDate(),
-        loan.getMaxRenewals()
-    );
-    clonedLoan->setReturnDate(loan.getReturnDate());
-    clonedLoan->setStatus(loan.getStatus());
-    clonedLoan->setFineAmount(loan.getFineAmount());
-    clonedLoan->setNotes(loan.getNotes());
-    return clonedLoan;
+    return std::make_unique<Loan>(loan);
+}
+void User::clearLoanRecords() {
+    m_currentLoans.clear();
+    m_loanHistory.clear();
+}
+void User::synchronizeCurrentLoan(const Loan& loan) {
+    if (loan.getUserId() != m_userId) {
+        throw UserException("Cannot synchronize a loan owned by another user");
+    }
+    if (!loan.isActive()) {
+        throw UserException("Current-loan synchronization requires an active loan");
+    }
+    auto historyIt = std::find_if(m_loanHistory.begin(), m_loanHistory.end(),
+                                  [&loan](const std::unique_ptr<Loan>& candidate) {
+                                      return candidate->getLoanId() == loan.getLoanId();
+                                  });
+    if (historyIt != m_loanHistory.end()) {
+        m_loanHistory.erase(historyIt);
+    }
+    auto currentIt = std::find_if(m_currentLoans.begin(), m_currentLoans.end(),
+                                  [&loan](const std::unique_ptr<Loan>& candidate) {
+                                      return candidate->getLoanId() == loan.getLoanId();
+                                  });
+    if (currentIt != m_currentLoans.end()) {
+        **currentIt = loan;
+    } else {
+        if (hasMaxLoansReached()) {
+            throw UserException("User has reached maximum loan limit");
+        }
+        m_currentLoans.push_back(cloneLoan(loan));
+    }
+}
+void User::synchronizeLoanHistory(const Loan& loan) {
+    if (loan.getUserId() != m_userId) {
+        throw UserException("Cannot synchronize a loan owned by another user");
+    }
+    if (loan.isActive()) {
+        throw UserException("Active loans cannot be synchronized into loan history");
+    }
+    auto historyIt = std::find_if(m_loanHistory.begin(), m_loanHistory.end(),
+                                  [&loan](const std::unique_ptr<Loan>& candidate) {
+                                      return candidate->getLoanId() == loan.getLoanId();
+                                  });
+    if (historyIt != m_loanHistory.end()) {
+        removeCurrentLoan(loan.getLoanId());
+        **historyIt = loan;
+    } else {
+        auto historyCopy = cloneLoan(loan);
+        m_loanHistory.reserve(m_loanHistory.size() + 1);
+        removeCurrentLoan(loan.getLoanId());
+        m_loanHistory.push_back(std::move(historyCopy));
+    }
+}
+bool User::removeCurrentLoan(const QString& loanId) {
+    auto it = std::find_if(m_currentLoans.begin(), m_currentLoans.end(),
+                           [&loanId](const std::unique_ptr<Loan>& loan) {
+                               return loan->getLoanId() == loanId;
+                           });
+    if (it == m_currentLoans.end()) {
+        return false;
+    }
+    m_currentLoans.erase(it);
+    return true;
 }

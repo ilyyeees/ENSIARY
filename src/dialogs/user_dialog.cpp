@@ -4,6 +4,8 @@
 #include <QDateTime>
 #include <QUuid>
 #include <QRegularExpression>
+#include <QScrollArea>
+#include <utility>
 UserDialog::UserDialog(Mode mode, QWidget* parent)
     : QDialog(parent), m_mode(mode), m_originalUser(nullptr) {
     setWindowTitle(mode == Mode::Add ? "Add New User" : "Edit User");
@@ -31,87 +33,11 @@ UserDialog::UserDialog(User* user, QWidget* parent)
     }
 }
 void UserDialog::setupUI() {
-    QString styleSheet = R"(
-        QDialog {
-            background-color: #ffffff;
-            color: #1e3a8a;
-        }
-        QGroupBox {
-            font-weight: bold;
-            font-size: 14px;
-            color: #1e3a8a;
-            border: 2px solid #2563eb;
-            border-radius: 8px;
-            margin-top: 10px;
-            padding-top: 10px;
-            background-color: #fefefe;
-        }
-        QGroupBox::title {
-            subcontrol-origin: margin;
-            left: 10px;
-            padding: 0 10px 0 10px;
-            color: #1e3a8a;
-            background-color: #fed7aa;
-            border-radius: 4px;
-        }
-        QLabel {
-            color: #1e3a8a;
-            font-size: 12px;
-            font-weight: bold;
-        }
-        QLineEdit, QSpinBox, QDateEdit, QComboBox, QTextEdit {
-            background-color: #ffffff;
-            border: 2px solid #d1d5db;
-            border-radius: 4px;
-            padding: 8px;
-            font-size: 12px;
-            color: #1e3a8a;
-        }
-        QLineEdit:focus, QSpinBox:focus, QDateEdit:focus, QComboBox:focus, QTextEdit:focus {
-            border-color: #f97316;
-            outline: none;
-        }
-        QPushButton {
-            background-color: #f97316;
-            color: #ffffff;
-            border: none;
-            padding: 10px 20px;
-            border-radius: 6px;
-            font-weight: bold;
-            font-size: 12px;
-            min-height: 30px;
-            min-width: 80px;
-        }
-        QPushButton:hover {
-            background-color: #ea580c;
-        }
-        QPushButton:pressed {
-            background-color: #c2410c;
-        }
-        QPushButton:disabled {
-            background-color: #9ca3af;
-            color: #6b7280;
-        }
-        QCheckBox {
-            color: #1e3a8a;
-            font-weight: bold;
-        }
-        QCheckBox::indicator {
-            width: 18px;
-            height: 18px;
-            border: 2px solid #2563eb;
-            border-radius: 3px;
-        }
-        QCheckBox::indicator:checked {
-            background-color: #f97316;
-            border-color: #f97316;
-        }
-    )";
-    this->setStyleSheet(styleSheet);
     m_mainLayout = new QVBoxLayout(this);
     m_formLayout = new QFormLayout();
     m_idEdit = new QLineEdit();
-    m_idEdit->setReadOnly(m_mode == Mode::Edit);
+    m_idEdit->setReadOnly(true);
+    m_idEdit->setToolTip("Generated stable identifier");
     m_formLayout->addRow("User ID:", m_idEdit);
     m_nameEdit = new QLineEdit();
     m_nameEdit->setPlaceholderText("Enter full name...");
@@ -160,6 +86,7 @@ void UserDialog::setupUI() {
     m_statusComboBox->addItem("Active", static_cast<int>(User::Status::Active));
     m_statusComboBox->addItem("Inactive", static_cast<int>(User::Status::Inactive));
     m_statusComboBox->addItem("Suspended", static_cast<int>(User::Status::Suspended));
+    m_statusComboBox->addItem("Expired", static_cast<int>(User::Status::Expired));
     m_formLayout->addRow("Status:", m_statusComboBox);
     m_maxLoansSpinBox = new QSpinBox();
     m_maxLoansSpinBox->setRange(1, 50);
@@ -169,7 +96,15 @@ void UserDialog::setupUI() {
     m_notesEdit->setMaximumHeight(80);
     m_notesEdit->setPlaceholderText("Enter additional notes (optional)...");
     m_formLayout->addRow("Notes:", m_notesEdit);
-    m_mainLayout->addLayout(m_formLayout);
+    QWidget* formContent = new QWidget();
+    QVBoxLayout* formContentLayout = new QVBoxLayout(formContent);
+    formContentLayout->addLayout(m_formLayout);
+    formContentLayout->addStretch();
+    QScrollArea* scrollArea = new QScrollArea();
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setWidget(formContent);
+    m_mainLayout->addWidget(scrollArea);
     m_buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     m_mainLayout->addWidget(m_buttonBox);
 }
@@ -181,9 +116,7 @@ void UserDialog::setupConnections() {
     connect(m_typeComboBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &UserDialog::onUserTypeChanged);
 }
 void UserDialog::setupValidation() {
-    QString requiredStyle = "QLineEdit { border: 2px solid #ff6b6b; }";
-    QString normalStyle = "QLineEdit { border: 1px solid #ccc; }";
-    QString validStyle = "QLineEdit { border: 2px solid #4CAF50; }";
+    const QString normalStyle = "QLineEdit { border: 1px solid #ccc; }";
     connect(m_nameEdit, &QLineEdit::textChanged, [this, normalStyle](const QString& text) {
         if (!text.isEmpty()) {
             m_nameEdit->setStyleSheet(normalStyle);
@@ -233,53 +166,74 @@ void UserDialog::onAccepted() {
     validateAndAccept();
 }
 void UserDialog::validateAndAccept() {
-    if (validateInput()) {
+    if (!validateInput()) {
+        return;
+    }
+    try {
+        auto candidate = getUser();
+        if (!candidate) {
+            showValidationError("The user data could not be created.");
+            return;
+        }
+        m_resultUser = std::move(candidate);
         accept();
+    } catch (const std::exception& e) {
+        showValidationError(QString("Please correct the user details: %1").arg(e.what()));
     }
 }
 bool UserDialog::validateInput() {
-    QString requiredStyle = "QLineEdit { border: 2px solid #ff6b6b; }";
-    bool isValid = true;
+    const QString requiredStyle = "QLineEdit { border: 2px solid #b91c1c; }";
+    QStringList errors;
+    QWidget* firstInvalid = nullptr;
+    for (QLineEdit* field : {m_idEdit, m_nameEdit, m_emailEdit, m_phoneEdit}) {
+        field->setStyleSheet(QString());
+    }
+    const auto invalidate = [&](QLineEdit* field, const QString& message) {
+        field->setStyleSheet(requiredStyle);
+        errors.append(message);
+        if (!firstInvalid) firstInvalid = field;
+    };
     if (m_idEdit->text().trimmed().isEmpty()) {
-        m_idEdit->setStyleSheet(requiredStyle);
-        showValidationError("User ID is required.");
-        isValid = false;
+        invalidate(m_idEdit, "User ID is required.");
     }
     if (m_nameEdit->text().trimmed().isEmpty()) {
-        m_nameEdit->setStyleSheet(requiredStyle);
-        showValidationError("Full name is required.");
-        isValid = false;
+        invalidate(m_nameEdit, "Full name is required.");
     } else {
         const QStringList nameParts = m_nameEdit->text().trimmed().split(' ', Qt::SkipEmptyParts);
         if (nameParts.size() < 2) {
-            m_nameEdit->setStyleSheet(requiredStyle);
-            showValidationError("Enter both first and last name.");
-            isValid = false;
+            invalidate(m_nameEdit, "Enter both first and last name.");
         }
     }
     if (m_emailEdit->text().trimmed().isEmpty()) {
-        m_emailEdit->setStyleSheet(requiredStyle);
-        showValidationError("Email address is required.");
-        isValid = false;
+        invalidate(m_emailEdit, "Email address is required.");
     } else if (!isValidEmail(m_emailEdit->text().trimmed())) {
-        m_emailEdit->setStyleSheet(requiredStyle);
-        showValidationError("Please enter a valid email address.");
-        isValid = false;
+        invalidate(m_emailEdit, "Please enter a valid email address.");
     }
     if (!m_phoneEdit->text().trimmed().isEmpty() && !isValidPhone(m_phoneEdit->text().trimmed())) {
-        m_phoneEdit->setStyleSheet(requiredStyle);
-        showValidationError("Please enter a valid phone number.");
-        isValid = false;
+        invalidate(m_phoneEdit, "Please enter a valid phone number.");
     }
-    return isValid;
+    if (m_originalUser && m_maxLoansSpinBox->value() < m_originalUser->getCurrentLoanCount()) {
+        errors.append(QString("Maximum loans cannot be lower than the user's %1 current loan(s).")
+                          .arg(m_originalUser->getCurrentLoanCount()));
+        if (!firstInvalid) firstInvalid = m_maxLoansSpinBox;
+    }
+    if (!errors.isEmpty()) {
+        showValidationError(errors.join("\n"));
+        if (firstInvalid) firstInvalid->setFocus();
+        return false;
+    }
+    return true;
 }
 bool UserDialog::isValidEmail(const QString& email) const {
-    QRegularExpression emailRegex(R"([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})");
+    const QRegularExpression emailRegex(
+        R"(^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$)");
     return emailRegex.match(email).hasMatch();
 }
 bool UserDialog::isValidPhone(const QString& phone) const {
-    QRegularExpression phoneRegex(R"(^[\+]?[1-9][\d]{0,15}$|^\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}$)");
-    return phoneRegex.match(phone.simplified()).hasMatch();
+    QString normalized = phone.trimmed();
+    normalized.remove(QRegularExpression(R"([\s().-])"));
+    const QRegularExpression phoneRegex(R"(^\+?[1-9]\d{6,14}$)");
+    return phoneRegex.match(normalized).hasMatch();
 }
 void UserDialog::showValidationError(const QString& message) {
     QMessageBox::warning(this, "Validation Error", message);
@@ -335,7 +289,7 @@ std::unique_ptr<User> UserDialog::getUser() const {
             }
         }
     }
-    return std::move(m_resultUser);
+    return std::exchange(m_resultUser, std::unique_ptr<User>());
 }
 void UserDialog::onUserTypeChanged() {
     User::UserType selectedType = static_cast<User::UserType>(m_typeComboBox->currentData().toInt());
@@ -344,5 +298,16 @@ void UserDialog::onUserTypeChanged() {
     m_yearComboBox->setVisible(isStudent);
     if (!isStudent) {
         m_yearComboBox->setCurrentIndex(0);
+    }
+    if (m_mode == Mode::Add) {
+        int defaultMaxLoans = 5;
+        switch (selectedType) {
+            case User::UserType::Student: defaultMaxLoans = 5; break;
+            case User::UserType::Teacher: defaultMaxLoans = 20; break;
+            case User::UserType::Staff: defaultMaxLoans = 10; break;
+            case User::UserType::Administrator: defaultMaxLoans = 15; break;
+            case User::UserType::Guest: defaultMaxLoans = 2; break;
+        }
+        m_maxLoansSpinBox->setValue(defaultMaxLoans);
     }
 }

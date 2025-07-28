@@ -1,13 +1,13 @@
 #include "digitalcontent.h"
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QStringList>
 #include <algorithm>
 DigitalContent::DigitalContent(const QString& id, const QString& title, const QString& author, int publicationYear)
     : Resource(id, title, author, publicationYear, Resource::Category::DigitalContent), 
       m_contentType(ContentType::EBook), m_accessType(AccessType::Online), 
       m_requiresAuthentication(false), m_simultaneousUsers(1) {
     initializeDigitalContent();
-    validateDigitalContentData();
 }
 DigitalContent::DigitalContent(const DigitalContent& other)
     : Resource(other), m_contentType(other.m_contentType), m_accessType(other.m_accessType),
@@ -31,9 +31,29 @@ DigitalContent& DigitalContent::operator=(const DigitalContent& other) {
     return *this;
 }
 void DigitalContent::setContentType(ContentType type) {
+    switch (type) {
+        case ContentType::EBook:
+        case ContentType::AudioBook:
+        case ContentType::Video:
+        case ContentType::Document:
+        case ContentType::Software:
+        case ContentType::Database:
+        case ContentType::WebResource:
+            break;
+        default:
+            throw DigitalContentException("Invalid digital content type");
+    }
     m_contentType = type;
 }
 void DigitalContent::setAccessType(AccessType type) {
+    switch (type) {
+        case AccessType::Online:
+        case AccessType::Download:
+        case AccessType::Streaming:
+            break;
+        default:
+            throw DigitalContentException("Invalid digital access type");
+    }
     m_accessType = type;
 }
 void DigitalContent::setFileFormat(const QString& format) {
@@ -46,8 +66,14 @@ void DigitalContent::setFileSize(const QString& size) {
     m_fileSize = size.trimmed();
 }
 void DigitalContent::setUrl(const QUrl& url) {
-    if (!url.isValid() && m_accessType == AccessType::Online) {
-        throw DigitalContentException("Invalid URL for online content");
+    if (!url.isEmpty() && !url.isValid()) {
+        throw DigitalContentException("Invalid digital content URL");
+    }
+    if (m_accessType == AccessType::Online || m_accessType == AccessType::Streaming) {
+        const QString scheme = url.scheme().toLower();
+        if (url.isEmpty() || (scheme != "http" && scheme != "https") || url.host().isEmpty()) {
+            throw DigitalContentException("Online and streaming content require an absolute HTTP(S) URL");
+        }
     }
     m_url = url;
 }
@@ -126,23 +152,48 @@ QJsonObject DigitalContent::toJson() const {
     return json;
 }
 void DigitalContent::fromJson(const QJsonObject& json) {
-    m_id = json["id"].toString(m_id);
-    setTitle(json["title"].toString());
-    setAuthor(json["author"].toString());
-    setPublicationYear(json["publicationYear"].toInt(2024));
-    setCategory(stringToCategory(json["category"].toString()));
-    setStatus(stringToStatus(json["status"].toString()));
-    m_dateAdded = QDateTime::fromString(json["dateAdded"].toString(), Qt::ISODate);
-    setDescription(json["description"].toString());
-    m_contentType = stringToContentType(json["contentType"].toString());
-    m_accessType = stringToAccessType(json["accessType"].toString());
-    m_fileFormat = json["fileFormat"].toString();
-    m_fileSize = json["fileSize"].toString();
-    m_url = QUrl(json["url"].toString());
-    m_platform = json["platform"].toString();
-    m_requiresAuthentication = json["requiresAuthentication"].toBool();
-    m_simultaneousUsers = json["simultaneousUsers"].toInt(1);
-    m_systemRequirements = json["systemRequirements"].toString();
+    const QString statusString = json["status"].toString();
+    const QString contentTypeString = json["contentType"].toString();
+    const QString accessTypeString = json["accessType"].toString();
+    const QStringList validStatuses = {"Available", "Borrowed", "Reserved", "Maintenance", "Lost"};
+    const QStringList validContentTypes = {
+        "E-Book", "Audio Book", "Video", "Document", "Software", "Database", "Web Resource"};
+    const QStringList validAccessTypes = {"Online", "Download", "Streaming"};
+    if (json["type"].toString() != "Digital Content" ||
+        json["category"].toString() != "Digital Content") {
+        throw DigitalContentException("Digital-content JSON has an incompatible type or category");
+    }
+    if (!validStatuses.contains(statusString)) {
+        throw DigitalContentException("Unknown resource status: " + statusString);
+    }
+    if (!validContentTypes.contains(contentTypeString)) {
+        throw DigitalContentException("Unknown digital content type: " + contentTypeString);
+    }
+    if (!validAccessTypes.contains(accessTypeString)) {
+        throw DigitalContentException("Unknown digital access type: " + accessTypeString);
+    }
+    DigitalContent parsed(json["id"].toString(),
+                          json["title"].toString(),
+                          json["author"].toString(),
+                          json["publicationYear"].toInt());
+    parsed.setContentType(stringToContentType(contentTypeString));
+    parsed.setFileFormat(json["fileFormat"].toString());
+    parsed.setFileSize(json["fileSize"].toString());
+    parsed.setAccessType(stringToAccessType(accessTypeString));
+    // Preserve older links when loading saved catalog entries.
+    parsed.m_url = QUrl(json["url"].toString());
+    parsed.setPlatform(json["platform"].toString());
+    parsed.setRequiresAuthentication(json["requiresAuthentication"].toBool());
+    parsed.setSimultaneousUsers(json["simultaneousUsers"].toInt(0));
+    parsed.setSystemRequirements(json["systemRequirements"].toString());
+    parsed.setStatus(stringToStatus(statusString));
+    parsed.m_dateAdded = QDateTime::fromString(json["dateAdded"].toString(), Qt::ISODate);
+    if (!parsed.m_dateAdded.isValid()) {
+        throw DigitalContentException("Digital content dateAdded is invalid");
+    }
+    parsed.setDescription(json["description"].toString());
+    parsed.validateDigitalContentData();
+    *this = parsed;
 }
 QString DigitalContent::contentTypeToString(ContentType type) {
     switch (type) {
@@ -179,7 +230,9 @@ DigitalContent::AccessType DigitalContent::stringToAccessType(const QString& typ
     return AccessType::Online; 
 }
 bool DigitalContent::isValidDigitalContent() const {
-    if (m_accessType == AccessType::Online && !m_url.isValid()) {
+    try {
+        validateDigitalContentData();
+    } catch (const DigitalContentException&) {
         return false;
     }
     return true;
@@ -189,7 +242,13 @@ void DigitalContent::initializeDigitalContent() {
     m_requiresAuthentication = false;
 }
 void DigitalContent::validateDigitalContentData() const {
-    if (m_accessType == AccessType::Online && !m_url.isValid() && !m_url.isEmpty()) {
-        throw DigitalContentException("Invalid URL for online content");
+    if (m_fileFormat.trimmed().isEmpty()) {
+        throw DigitalContentException("File format cannot be empty");
+    }
+    if (m_simultaneousUsers < 1) {
+        throw DigitalContentException("Simultaneous users must be at least 1");
+    }
+    if (!m_url.isEmpty() && !m_url.isValid()) {
+        throw DigitalContentException("Invalid digital content URL");
     }
 }

@@ -54,6 +54,7 @@ private:
     QPushButton* m_renewBtn;
     QPushButton* m_refreshBtn;
     QPushButton* m_closeBtn;
+    QLabel* m_feedbackLabel;
     User* m_user;
     LibraryManager* m_libraryManager;
     QString m_selectedLoanId;

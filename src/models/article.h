@@ -2,6 +2,7 @@
 #define ARTICLE_H
 #include "resource.h"
 #include <QString>
+#include <QStringList>
 class Article : public Resource {
 private:
     QString m_journal;
